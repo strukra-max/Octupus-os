@@ -1,0 +1,2276 @@
+name: Octopus Linux Builder
+
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: "Parallel compilation jobs"
+        required: true
+        default: "4"
+        type: choice
+        options:
+          - "2"
+          - "4"
+      test_iso:
+        description: "Test ISO boot in QEMU"
+        required: true
+        default: true
+        type: boolean
+      publish_release:
+        description: "Publish ISO to GitHub Releases"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: octopus-builder-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  OCTOPUS_VERSION: "0.5-alpha"
+  OCTOPUS_CODENAME: Kraken
+  BUILDROOT_VERSION: "2025.02.1"
+  ARCH: x86_64
+
+jobs:
+  build:
+    name: Build Octopus Linux Desktop x86_64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+
+    steps:
+      - name: Free disk space on runner
+        run: |
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost
+          df -h
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential gcc g++ make git wget curl rsync bc bison flex \
+            libssl-dev libelf-dev libncurses-dev python3 python3-setuptools \
+            python3-pyelftools unzip file cpio gzip bzip2 xz-utils zstd \
+            patch perl gawk texinfo gettext help2man diffutils libtool \
+            autoconf automake pkg-config xorriso grub-common grub-pc-bin \
+            grub-efi-amd64-bin mtools dosfstools squashfs-tools \
+            busybox-static qemu-system-x86 qemu-utils
+
+      - name: Prepare project directories
+        run: |
+          mkdir -p octopus/{src,config,overlay,iso/boot/grub,iso/live,output,logs,downloads}
+          mkdir -p octopus/overlay/{etc/gunit,etc/octopus,etc/mfc,etc/doas.d,etc/profile.d}
+          mkdir -p octopus/overlay/{usr/bin,usr/sbin,usr/lib/octopus,usr/share/octopus}
+          mkdir -p octopus/overlay/var/lib/mfc/db octopus/overlay/var/cache/mfc
+
+      - name: Download Buildroot source
+        run: |
+          set -euxo pipefail
+          git clone --depth 1 --branch "$BUILDROOT_VERSION" \
+            https://github.com/buildroot/buildroot.git octopus/buildroot
+          git -C octopus/buildroot rev-parse HEAD > octopus/config/buildroot.commit
+
+      - name: Restore source download cache
+        uses: actions/cache@v4
+        with:
+          path: octopus/downloads
+          key: octopus-sources-${{ env.BUILDROOT_VERSION }}-v2
+          restore-keys: |
+            octopus-sources-${{ env.BUILDROOT_VERSION }}-
+
+      - name: Write Gunit PID 1 source
+        run: |
+          cat > octopus/src/gunit.c <<'EOF'
+          #define _GNU_SOURCE
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <unistd.h>
+          #include <signal.h>
+          #include <errno.h>
+          #include <string.h>
+          #include <fcntl.h>
+          #include <sys/mount.h>
+          #include <sys/reboot.h>
+          #include <sys/wait.h>
+          #include <sys/stat.h>
+          #include <sys/ioctl.h>
+          #include <gnu/libc-version.h>
+
+          static volatile sig_atomic_t power_action = 0;
+
+          static void on_signal(int sig) {
+              if (sig == SIGUSR2) power_action = 2;
+              else if (sig == SIGUSR1) power_action = 3;
+              else power_action = 1;
+          }
+
+          static void log_msg(const char *msg) {
+              dprintf(STDERR_FILENO, "[Gunit] %s\n", msg);
+              int fd = open("/dev/ttyS0", O_WRONLY | O_NOCTTY | O_NONBLOCK);
+              if (fd >= 0) {
+                  dprintf(fd, "[Gunit] %s\r\n", msg);
+                  close(fd);
+              }
+          }
+
+          static void mnt(const char *src, const char *dst, const char *type,
+                          unsigned long flags, const char *data) {
+              mkdir(dst, 0755);
+              if (mount(src, dst, type, flags, data) < 0 && errno != EBUSY)
+                  dprintf(STDERR_FILENO, "[Gunit] mount %s: %s\n", dst, strerror(errno));
+          }
+
+          static void run_wait(const char *path) {
+              if (access(path, X_OK) != 0) return;
+              pid_t p = fork();
+              if (p == 0) {
+                  execl("/bin/sh", "sh", path, (char *)NULL);
+                  _exit(127);
+              }
+              if (p > 0) {
+                  while (waitpid(p, NULL, 0) < 0 && errno == EINTR) {}
+              }
+          }
+
+          static int has_cmdline(const char *needle) {
+              FILE *f = fopen("/proc/cmdline", "r");
+              if (!f) return 0;
+              char buf[1024] = {0};
+              if (fgets(buf, sizeof(buf), f)) {
+                  fclose(f);
+                  return strstr(buf, needle) != NULL;
+              }
+              fclose(f);
+              return 0;
+          }
+
+          static pid_t spawn_session(const char *script, const char *tty) {
+              pid_t p = fork();
+              if (p == 0) {
+                  setsid();
+                  int fd = open(tty, O_RDWR);
+                  if (fd >= 0) {
+                      ioctl(fd, TIOCSCTTY, 0);
+                      dup2(fd, 0); dup2(fd, 1); dup2(fd, 2);
+                      if (fd > 2) close(fd);
+                  }
+                  signal(SIGINT, SIG_DFL); signal(SIGTERM, SIG_DFL);
+                  signal(SIGUSR1, SIG_DFL); signal(SIGUSR2, SIG_DFL);
+                  if (script && access(script, X_OK) == 0)
+                      execl("/bin/sh", "sh", script, (char *)NULL);
+                  execl("/bin/sh", "sh", "-l", (char *)NULL);
+                  _exit(127);
+              }
+              return p;
+          }
+
+          static void do_shutdown(void) {
+              log_msg("Shutting down Octopus Linux");
+              run_wait("/etc/gunit/shutdown.sh");
+              kill(-1, SIGTERM);
+              sleep(2);
+              kill(-1, SIGKILL);
+              sync();
+              mount(NULL, "/", NULL, MS_REMOUNT | MS_RDONLY, NULL);
+              sync();
+              reboot(power_action == 2 ? RB_POWER_OFF :
+                     power_action == 3 ? RB_HALT_SYSTEM : RB_AUTOBOOT);
+              for (;;) pause();
+          }
+
+          int main(void) {
+              if (getpid() != 1) {
+                  fprintf(stderr, "Gunit must run as PID 1\n");
+                  return 1;
+              }
+              setenv("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", 1);
+              setenv("HOME", "/root", 1);
+              setenv("TERM", "linux", 1);
+
+              struct sigaction sa = {0};
+              sa.sa_handler = on_signal;
+              sigaction(SIGINT, &sa, NULL);
+              sigaction(SIGTERM, &sa, NULL);
+              sigaction(SIGUSR1, &sa, NULL);
+              sigaction(SIGUSR2, &sa, NULL);
+              reboot(RB_DISABLE_CAD);
+
+              mnt("proc", "/proc", "proc", 0, NULL);
+              mnt("sysfs", "/sys", "sysfs", 0, NULL);
+              mnt("devtmpfs", "/dev", "devtmpfs", 0, NULL);
+              mkdir("/dev/pts", 0755);
+              mkdir("/dev/shm", 0755);
+              mnt("devpts", "/dev/pts", "devpts", 0, NULL);
+              mnt("tmpfs", "/dev/shm", "tmpfs", 0, "mode=1777");
+              mnt("tmpfs", "/run", "tmpfs", 0, "mode=0755");
+              mnt("tmpfs", "/tmp", "tmpfs", 0, "mode=1777");
+
+              int fd = open("/dev/console", O_RDWR);
+              if (fd >= 0) {
+                  dup2(fd, 0); dup2(fd, 1); dup2(fd, 2);
+                  if (fd > 2) close(fd);
+              }
+
+              log_msg("Octopus Linux starting (Gunit PID 1)");
+              run_wait("/etc/gunit/boot.sh");
+
+              char buf[128];
+              snprintf(buf, sizeof(buf), "GNU libc %s ready", gnu_get_libc_version());
+              log_msg(buf);
+
+              int console_only = has_cmdline("octo.console=1");
+              pid_t gui_pid = -1, tty2_pid = -1;
+
+              if (!console_only && access("/etc/gunit/session.sh", X_OK) == 0)
+                  gui_pid = spawn_session("/etc/gunit/session.sh", "/dev/tty1");
+              else
+                  gui_pid = spawn_session(NULL, "/dev/tty1");
+
+              tty2_pid = spawn_session(NULL, "/dev/tty2");
+              log_msg("OCTOPUS_BOOT_OK");
+
+              for (;;) {
+                  int st;
+                  pid_t c;
+                  while ((c = waitpid(-1, &st, WNOHANG)) > 0) {
+                      if (c == gui_pid) gui_pid = -1;
+                      if (c == tty2_pid) tty2_pid = -1;
+                  }
+                  if (power_action) do_shutdown();
+                  if (gui_pid < 0) {
+                      sleep(2);
+                      if (!console_only && access("/etc/gunit/session.sh", X_OK) == 0)
+                          gui_pid = spawn_session("/etc/gunit/session.sh", "/dev/tty1");
+                      else
+                          gui_pid = spawn_session(NULL, "/dev/tty1");
+                  }
+                  if (tty2_pid < 0) {
+                      sleep(1);
+                      tty2_pid = spawn_session(NULL, "/dev/tty2");
+                  }
+                  sleep(1);
+              }
+          }
+          EOF
+
+      - name: Write OctoDesk desktop shell source (dock, Magic Lamp, WM)
+        run: |
+          cat > octopus/src/octodesk.c <<'EOF'
+          #define _GNU_SOURCE
+          #include <X11/Xlib.h>
+          #include <X11/Xutil.h>
+          #include <X11/Xatom.h>
+          #include <X11/Xft/Xft.h>
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <string.h>
+          #include <unistd.h>
+          #include <signal.h>
+          #include <time.h>
+          #include <sys/select.h>
+          #include <math.h>
+
+          #define MAX_WINS 64
+          #define TOP_H 30
+          #define TITLE_H 26
+
+          typedef struct {
+              Window client, frame;
+              int x, y, w, h;
+              int sx, sy, sw, sh;
+              int minimized, maximized;
+              char title[128];
+          } ClientWin;
+
+          typedef struct {
+              const char *label;
+              const char *icon;
+              const char *cmd;
+              unsigned long color;
+          } DockApp;
+
+          static Display *dpy;
+          static int scr;
+          static Window root, topbar, dock, menu_win;
+          static XftFont *font, *font_bold;
+          static GC gc;
+          static ClientWin wins[MAX_WINS];
+          static int nwins = 0;
+          static int menu_open = 0;
+          static volatile sig_atomic_t need_reload = 0;
+
+          /* Drag state */
+          static int drag_idx = -1, drag_sx, drag_sy, drag_wx, drag_wy;
+          static int hover_slot = -1;
+          static int dock_hidden = 0;
+
+          /* Config */
+          static unsigned long cfg_accent = 0x27d3ff;
+          static unsigned long cfg_bg1 = 0x050b18;
+          static unsigned long cfg_bg2 = 0x0e2348;
+          static int cfg_dock_pos = 0;      /* 0=bottom, 1=left, 2=right */
+          static int cfg_dock_size = 48;    /* 40, 48, 60 */
+          static int cfg_dock_zoom = 1;
+          static int cfg_dock_autohide = 0;
+          static int cfg_magic_lamp = 1;
+          static int cfg_anim_speed = 1;    /* 0=fast, 1=normal, 2=slow */
+
+          static DockApp apps[] = {
+              {"Term",     ">_",  "xterm -fa 'DejaVu Sans Mono' -fs 11 &", 0x1e88e5},
+              {"Files",    "DIR", "octofiles &",                           0x26a69a},
+              {"Web",      "WEB", "if command -v xlinks >/dev/null; then xlinks -g https://duckduckgo.com & else xterm -e links https://duckduckgo.com & fi", 0x7a5cff},
+              {"MFC",      "PKG", "xterm -T 'MFC Package Manager' -e sh -c 'mfc help; echo; exec sh' &", 0xf59e0b},
+              {"Install",  "INS", "octoinstall &",                         0x10b981},
+              {"Settings", "CFG", "octosettings &",                        0x64748b},
+          };
+          static const int napps = sizeof(apps) / sizeof(apps[0]);
+
+          static void on_usr1(int s) { (void)s; need_reload = 1; }
+
+          static unsigned long parse_hex(const char *s, unsigned long def) {
+              if (!s || !*s) return def;
+              return strtoul(s, NULL, 16);
+          }
+
+          static void load_config(void) {
+              const char *paths[2];
+              char user_cfg[256];
+              const char *home = getenv("HOME");
+              snprintf(user_cfg, sizeof(user_cfg), "%s/.config/octopus/desk.conf", home ? home : "/root");
+              paths[0] = user_cfg;
+              paths[1] = "/etc/octopus/desk.conf";
+
+              FILE *f = fopen(paths[0], "r");
+              if (!f) f = fopen(paths[1], "r");
+              if (!f) return;
+
+              char line[256];
+              while (fgets(line, sizeof(line), f)) {
+                  line[strcspn(line, "\r\n")] = 0;
+                  if (!strncmp(line, "accent=", 7)) cfg_accent = parse_hex(line + 7, 0x27d3ff);
+                  else if (!strncmp(line, "bg1=", 4)) cfg_bg1 = parse_hex(line + 4, 0x050b18);
+                  else if (!strncmp(line, "bg2=", 4)) cfg_bg2 = parse_hex(line + 4, 0x0e2348);
+                  else if (!strncmp(line, "dock_pos=", 9)) cfg_dock_pos = atoi(line + 9);
+                  else if (!strncmp(line, "dock_size=", 10)) cfg_dock_size = atoi(line + 10);
+                  else if (!strncmp(line, "dock_zoom=", 10)) cfg_dock_zoom = atoi(line + 10);
+                  else if (!strncmp(line, "dock_autohide=", 14)) cfg_dock_autohide = atoi(line + 14);
+                  else if (!strncmp(line, "magic_lamp=", 11)) cfg_magic_lamp = atoi(line + 11);
+                  else if (!strncmp(line, "anim_speed=", 11)) cfg_anim_speed = atoi(line + 11);
+              }
+              fclose(f);
+              if (cfg_dock_size < 36) cfg_dock_size = 36;
+              if (cfg_dock_size > 72) cfg_dock_size = 72;
+          }
+
+          static void draw_text(Window w, XftFont *fn, int x, int y, unsigned long rgb, const char *txt) {
+              XftDraw *d = XftDrawCreate(dpy, w, DefaultVisual(dpy, scr), DefaultColormap(dpy, scr));
+              XRenderColor rc = {
+                  (unsigned short)(((rgb >> 16) & 0xff) * 257),
+                  (unsigned short)(((rgb >> 8) & 0xff) * 257),
+                  (unsigned short)((rgb & 0xff) * 257),
+                  0xffff
+              };
+              XftColor col;
+              XftColorAllocValue(dpy, DefaultVisual(dpy, scr), DefaultColormap(dpy, scr), &rc, &col);
+              XftDrawStringUtf8(d, &col, fn, x, y, (const FcChar8 *)txt, (int)strlen(txt));
+              XftColorFree(dpy, DefaultVisual(dpy, scr), DefaultColormap(dpy, scr), &col);
+              XftDrawDestroy(d);
+          }
+
+          static int total_dock_items(void) {
+              int cnt = napps;
+              for (int i = 0; i < nwins; i++)
+                  if (wins[i].minimized) cnt++;
+              return cnt;
+          }
+
+          static void dock_geometry(int *dx, int *dy, int *dw, int *dh) {
+              int sw = DisplayWidth(dpy, scr), sh = DisplayHeight(dpy, scr);
+              int items = total_dock_items();
+              int step = cfg_dock_size + 12;
+              int thick = cfg_dock_size + 18;
+              int len = items * step + 16;
+
+              if (cfg_dock_pos == 1) { /* left */
+                  *dw = thick; *dh = len;
+                  *dx = dock_hidden ? -(thick - 4) : 8;
+                  *dy = (sh - len) / 2;
+              } else if (cfg_dock_pos == 2) { /* right */
+                  *dw = thick; *dh = len;
+                  *dx = dock_hidden ? (sw - 4) : (sw - thick - 8);
+                  *dy = (sh - len) / 2;
+              } else { /* bottom */
+                  *dw = len; *dh = thick;
+                  *dx = (sw - len) / 2;
+                  *dy = dock_hidden ? (sh - 4) : (sh - thick - 8);
+              }
+          }
+
+          static void dock_slot_center(int slot, int *cx, int *cy) {
+              int dx, dy, dw, dh;
+              dock_geometry(&dx, &dy, &dw, &dh);
+              int step = cfg_dock_size + 12;
+              if (cfg_dock_pos == 1 || cfg_dock_pos == 2) {
+                  *cx = dx + dw / 2;
+                  *cy = dy + 8 + slot * step + cfg_dock_size / 2;
+              } else {
+                  *cx = dx + 8 + slot * step + cfg_dock_size / 2;
+                  *cy = dy + dh / 2;
+              }
+          }
+
+          static void draw_wallpaper(void) {
+              int sw = DisplayWidth(dpy, scr), sh = DisplayHeight(dpy, scr);
+              for (int y = 0; y < sh; y += 4) {
+                  double t = (double)y / sh;
+                  int r1 = (cfg_bg1 >> 16) & 0xff, g1 = (cfg_bg1 >> 8) & 0xff, b1 = cfg_bg1 & 0xff;
+                  int r2 = (cfg_bg2 >> 16) & 0xff, g2 = (cfg_bg2 >> 8) & 0xff, b2 = cfg_bg2 & 0xff;
+                  unsigned long c = ((unsigned long)(r1 + (r2 - r1) * t) << 16) |
+                                    ((unsigned long)(g1 + (g2 - g1) * t) << 8) |
+                                    (unsigned long)(b1 + (b2 - b1) * t);
+                  XSetForeground(dpy, gc, c);
+                  XFillRectangle(dpy, root, gc, 0, y, sw, 4);
+              }
+              draw_text(root, font_bold, sw - 200, sh - 24, 0x3b5880, "OCTOPUS LINUX  GUNIT");
+          }
+
+          static void draw_topbar(void) {
+              int sw = DisplayWidth(dpy, scr);
+              XSetForeground(dpy, gc, 0x091224);
+              XFillRectangle(dpy, topbar, gc, 0, 0, sw, TOP_H);
+              XSetForeground(dpy, gc, 0x1f365c);
+              XDrawLine(dpy, topbar, gc, 0, TOP_H - 1, sw, TOP_H - 1);
+
+              XSetForeground(dpy, gc, menu_open ? cfg_accent : 0x152747);
+              XFillRectangle(dpy, topbar, gc, 6, 4, 96, 22);
+              draw_text(topbar, font_bold, 14, 19, menu_open ? 0x04101f : 0xe8f1ff, "Octopus");
+
+              time_t now = time(NULL);
+              struct tm *tm = localtime(&now);
+              char clk[64];
+              strftime(clk, sizeof(clk), "%H:%M   %d.%m.%Y", tm);
+              draw_text(topbar, font_bold, sw / 2 - 55, 20, 0xe8f1ff, clk);
+
+              long mem_mb = 0;
+              FILE *f = fopen("/proc/meminfo", "r");
+              if (f) {
+                  char l[128];
+                  while (fgets(l, sizeof(l), f)) {
+                      if (sscanf(l, "MemTotal: %ld kB", &mem_mb) == 1) { mem_mb /= 1024; break; }
+                  }
+                  fclose(f);
+              }
+              char sysinfo[64];
+              snprintf(sysinfo, sizeof(sysinfo), "Gunit | %ld MB", mem_mb);
+              draw_text(topbar, font, sw - 140, 20, cfg_accent, sysinfo);
+          }
+
+          static void draw_dock(void) {
+              int dx, dy, dw, dh;
+              dock_geometry(&dx, &dy, &dw, &dh);
+              XMoveResizeWindow(dpy, dock, dx, dy, dw, dh);
+              XRaiseWindow(dpy, dock);
+
+              XSetForeground(dpy, gc, 0x0b162d);
+              XFillRectangle(dpy, dock, gc, 0, 0, dw, dh);
+              XSetForeground(dpy, gc, cfg_accent);
+              XDrawRectangle(dpy, dock, gc, 0, 0, dw - 1, dh - 1);
+
+              int items = total_dock_items();
+              int step = cfg_dock_size + 12;
+              int min_idx = 0;
+              for (int i = 0; i < items; i++) {
+                  int is_hover = (cfg_dock_zoom && i == hover_slot);
+                  int sz = is_hover ? cfg_dock_size + 6 : cfg_dock_size;
+                  int ix, iy;
+                  if (cfg_dock_pos == 1 || cfg_dock_pos == 2) {
+                      ix = (dw - sz) / 2;
+                      iy = 8 + i * step + (cfg_dock_size - sz) / 2;
+                  } else {
+                      ix = 8 + i * step + (cfg_dock_size - sz) / 2;
+                      iy = (dh - sz) / 2;
+                  }
+                  if (i < napps) {
+                      XSetForeground(dpy, gc, apps[i].color);
+                      XFillRectangle(dpy, dock, gc, ix, iy, sz, sz);
+                      if (is_hover) {
+                          XSetForeground(dpy, gc, 0xffffff);
+                          XDrawRectangle(dpy, dock, gc, ix, iy, sz - 1, sz - 1);
+                      }
+                      draw_text(dock, font_bold, ix + 8, iy + sz / 2 + 4, 0xffffff, apps[i].icon);
+                  } else {
+                      while (min_idx < nwins && !wins[min_idx].minimized) min_idx++;
+                      if (min_idx < nwins) {
+                          XSetForeground(dpy, gc, 0x1e293b);
+                          XFillRectangle(dpy, dock, gc, ix, iy, sz, sz);
+                          XSetForeground(dpy, gc, cfg_accent);
+                          XDrawRectangle(dpy, dock, gc, ix, iy, sz - 1, sz - 1);
+                          char short_t[6];
+                          snprintf(short_t, sizeof(short_t), "%.4s", wins[min_idx].title);
+                          draw_text(dock, font, ix + 6, iy + sz / 2 + 4, 0xe8f1ff, short_t);
+                          min_idx++;
+                      }
+                  }
+              }
+          }
+
+          static void draw_menu(void) {
+              if (!menu_open) { XUnmapWindow(dpy, menu_win); return; }
+              XMapRaised(dpy, menu_win);
+              XSetForeground(dpy, gc, 0x0c1730);
+              XFillRectangle(dpy, menu_win, gc, 0, 0, 220, 270);
+              XSetForeground(dpy, gc, cfg_accent);
+              XDrawRectangle(dpy, menu_win, gc, 0, 0, 219, 269);
+
+              const char *items[8] = {
+                  "Terminal", "Files", "Web Browser", "MFC Packages",
+                  "Install Octopus", "Settings", "Reboot", "Power Off"
+              };
+              for (int i = 0; i < 8; i++) {
+                  if (i == 6) {
+                      XSetForeground(dpy, gc, 0x26416b);
+                      XDrawLine(dpy, menu_win, gc, 10, i * 32 + 4, 210, i * 32 + 4);
+                  }
+                  draw_text(menu_win, font, 16, i * 32 + 24,
+                            i >= 6 ? 0xffb84d : 0xe8f1ff, items[i]);
+              }
+          }
+
+          static void draw_frame(int idx) {
+              if (idx < 0 || idx >= nwins) return;
+              ClientWin *w = &wins[idx];
+              if (w->minimized) return;
+              XSetForeground(dpy, gc, 0x132445);
+              XFillRectangle(dpy, w->frame, gc, 0, 0, w->w + 2, TITLE_H);
+              XSetForeground(dpy, gc, cfg_accent);
+              XDrawRectangle(dpy, w->frame, gc, 0, 0, w->w + 1, w->h + TITLE_H + 1);
+              draw_text(w->frame, font_bold, 10, 18, 0xe8f1ff, w->title[0] ? w->title : "Octopus App");
+
+              int rx = w->w - 78;
+              XSetForeground(dpy, gc, 0x2a4570);
+              XFillRectangle(dpy, w->frame, gc, rx, 4, 22, 18);
+              XFillRectangle(dpy, w->frame, gc, rx + 26, 4, 22, 18);
+              XSetForeground(dpy, gc, 0xdc2626);
+              XFillRectangle(dpy, w->frame, gc, rx + 52, 4, 22, 18);
+              draw_text(w->frame, font_bold, rx + 7, 17, 0xffffff, "_");
+              draw_text(w->frame, font_bold, rx + 32, 17, 0xffffff, "o");
+              draw_text(w->frame, font_bold, rx + 58, 17, 0xffffff, "x");
+          }
+
+          static void magic_lamp_animate(ClientWin *w, int to_dock, int slot) {
+              if (!cfg_magic_lamp) return;
+              int tx, ty;
+              dock_slot_center(slot, &tx, &ty);
+              int frames = (cfg_anim_speed == 0) ? 10 : (cfg_anim_speed == 2 ? 26 : 16);
+              int sx = to_dock ? w->x : tx - 18;
+              int sy = to_dock ? w->y : ty - 12;
+              int sw = to_dock ? w->w : 36;
+              int sh = to_dock ? w->h + TITLE_H : 24;
+              int ex = to_dock ? tx - 18 : w->x;
+              int ey = to_dock ? ty - 12 : w->y;
+              int ew = to_dock ? 36 : w->w;
+              int eh = to_dock ? 24 : w->h + TITLE_H;
+
+              if (!to_dock) XMapRaised(dpy, w->frame);
+
+              for (int f = 1; f <= frames; f++) {
+                  double p = (double)f / frames;
+                  double ease = p * p * (3.0 - 2.0 * p);
+                  int cx = (int)(sx + (ex - sx) * ease);
+                  int cy = (int)(sy + (ey - sy) * ease);
+                  int cw = (int)(sw + (ew - sw) * ease);
+                  int ch = (int)(sh + (eh - sh) * ease);
+                  if (cw < 24) cw = 24;
+                  if (ch < 18) ch = 18;
+                  XMoveResizeWindow(dpy, w->frame, cx, cy, cw, ch);
+                  XSetForeground(dpy, gc, cfg_accent);
+                  XDrawLine(dpy, root, gc, cx, cy + ch, tx, ty);
+                  XDrawLine(dpy, root, gc, cx + cw, cy + ch, tx, ty);
+                  XSync(dpy, False);
+                  usleep(14000);
+              }
+              draw_wallpaper();
+              draw_dock();
+          }
+
+          static void update_title(int idx) {
+              char *name = NULL;
+              if (XFetchName(dpy, wins[idx].client, &name) && name) {
+                  snprintf(wins[idx].title, sizeof(wins[idx].title), "%s", name);
+                  XFree(name);
+              }
+          }
+
+          static void manage_window(Window c) {
+              if (nwins >= MAX_WINS) return;
+              XWindowAttributes wa;
+              if (!XGetWindowAttributes(dpy, c, &wa) || wa.override_redirect) {
+                  XMapWindow(dpy, c);
+                  return;
+              }
+              for (int i = 0; i < nwins; i++) {
+                  if (wins[i].client == c) return;
+              }
+              ClientWin *w = &wins[nwins];
+              memset(w, 0, sizeof(*w));
+              w->client = c;
+              w->w = wa.width < 120 ? 520 : wa.width;
+              w->h = wa.height < 80 ? 360 : wa.height;
+              w->x = 80 + (nwins * 28) % 240;
+              w->y = TOP_H + 30 + (nwins * 24) % 140;
+
+              w->frame = XCreateSimpleWindow(dpy, root, w->x, w->y, w->w + 2, w->h + TITLE_H + 2,
+                                             0, 0x050b18, 0x0b162d);
+              XSelectInput(dpy, w->frame, SubstructureRedirectMask | SubstructureNotifyMask |
+                                          ExposureMask | ButtonPressMask | ButtonReleaseMask |
+                                          PointerMotionMask);
+              XSelectInput(dpy, c, PropertyChangeMask);
+              XAddToSaveSet(dpy, c);
+              XReparentWindow(dpy, c, w->frame, 1, TITLE_H);
+              XResizeWindow(dpy, c, w->w, w->h);
+              XMapWindow(dpy, c);
+              XMapRaised(dpy, w->frame);
+              XSetInputFocus(dpy, c, RevertToPointerRoot, CurrentTime);
+              nwins++;
+              update_title(nwins - 1);
+              draw_frame(nwins - 1);
+              draw_dock();
+          }
+
+          static int find_by_frame(Window f) {
+              for (int i = 0; i < nwins; i++) if (wins[i].frame == f) return i;
+              return -1;
+          }
+
+          static int find_by_client(Window c) {
+              for (int i = 0; i < nwins; i++) if (wins[i].client == c) return i;
+              return -1;
+          }
+
+          static void unmanage_idx(int idx) {
+              if (idx < 0 || idx >= nwins) return;
+              XDestroyWindow(dpy, wins[idx].frame);
+              for (int i = idx; i < nwins - 1; i++) wins[i] = wins[i + 1];
+              nwins--;
+              draw_wallpaper();
+              draw_dock();
+          }
+
+          static void run_cmd(const char *cmd) {
+              if (fork() == 0) {
+                  setsid();
+                  execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+                  _exit(127);
+              }
+          }
+
+          static void close_client(int idx) {
+              Atom wm_del = XInternAtom(dpy, "WM_DELETE_WINDOW", False);
+              Atom wm_prot = XInternAtom(dpy, "WM_PROTOCOLS", False);
+              Atom *prots = NULL;
+              int n = 0, supp = 0;
+              if (XGetWMProtocols(dpy, wins[idx].client, &prots, &n) && prots) {
+                  for (int i = 0; i < n; i++) if (prots[i] == wm_del) supp = 1;
+                  XFree(prots);
+              }
+              if (supp) {
+                  XEvent ev = {0};
+                  ev.xclient.type = ClientMessage;
+                  ev.xclient.window = wins[idx].client;
+                  ev.xclient.message_type = wm_prot;
+                  ev.xclient.format = 32;
+                  ev.xclient.data.l[0] = (long)wm_del;
+                  ev.xclient.data.l[1] = CurrentTime;
+                  XSendEvent(dpy, wins[idx].client, False, NoEventMask, &ev);
+              } else {
+                  XKillClient(dpy, wins[idx].client);
+              }
+          }
+
+          static void handle_event(XEvent *e) {
+              if (e->type == MapRequest) {
+                  manage_window(e->xmaprequest.window);
+              } else if (e->type == ConfigureRequest) {
+                  XConfigureRequestEvent *cr = &e->xconfigurerequest;
+                  int idx = find_by_client(cr->window);
+                  if (idx >= 0) {
+                      if (cr->value_mask & CWWidth) wins[idx].w = cr->width;
+                      if (cr->value_mask & CWHeight) wins[idx].h = cr->height;
+                      XResizeWindow(dpy, wins[idx].frame, wins[idx].w + 2, wins[idx].h + TITLE_H + 2);
+                      XResizeWindow(dpy, wins[idx].client, wins[idx].w, wins[idx].h);
+                      draw_frame(idx);
+                  } else {
+                      XWindowChanges wc = {cr->x, cr->y, cr->width, cr->height, cr->border_width, cr->above, cr->detail};
+                      XConfigureWindow(dpy, cr->window, cr->value_mask, &wc);
+                  }
+              } else if (e->type == DestroyNotify) {
+                  int idx = find_by_client(e->xdestroywindow.window);
+                  if (idx >= 0) unmanage_idx(idx);
+              } else if (e->type == UnmapNotify) {
+                  int idx = find_by_client(e->xunmap.window);
+                  if (idx >= 0 && !wins[idx].minimized) unmanage_idx(idx);
+              } else if (e->type == PropertyNotify) {
+                  int idx = find_by_client(e->xproperty.window);
+                  if (idx >= 0) { update_title(idx); draw_frame(idx); }
+              } else if (e->type == Expose && e->xexpose.count == 0) {
+                  if (e->xexpose.window == root) draw_wallpaper();
+                  else if (e->xexpose.window == topbar) draw_topbar();
+                  else if (e->xexpose.window == dock) draw_dock();
+                  else if (e->xexpose.window == menu_win) draw_menu();
+                  else draw_frame(find_by_frame(e->xexpose.window));
+              } else if (e->type == EnterNotify && e->xcrossing.window == dock && cfg_dock_autohide) {
+                  dock_hidden = 0; draw_dock();
+              } else if (e->type == LeaveNotify && e->xcrossing.window == dock) {
+                  hover_slot = -1;
+                  if (cfg_dock_autohide) dock_hidden = 1;
+                  draw_dock();
+              } else if (e->type == MotionNotify) {
+                  if (e->xmotion.window == dock) {
+                      int step = cfg_dock_size + 12;
+                      int pos = (cfg_dock_pos == 0) ? e->xmotion.x : e->xmotion.y;
+                      int ns = (pos - 8) / step;
+                      if (ns != hover_slot) { hover_slot = ns; draw_dock(); }
+                  } else if (drag_idx >= 0 && drag_idx < nwins) {
+                      int nx = drag_wx + (e->xmotion.x_root - drag_sx);
+                      int ny = drag_wy + (e->xmotion.y_root - drag_sy);
+                      if (ny < TOP_H) ny = TOP_H;
+                      wins[drag_idx].x = nx; wins[drag_idx].y = ny;
+                      XMoveWindow(dpy, wins[drag_idx].frame, nx, ny);
+                  }
+              } else if (e->type == ButtonRelease) {
+                  drag_idx = -1;
+              } else if (e->type == ButtonPress) {
+                  Window w = e->xbutton.window;
+                  if (w == topbar && e->xbutton.x < 105) {
+                      menu_open = !menu_open;
+                      draw_topbar(); draw_menu();
+                      return;
+                  }
+                  if (w == menu_win) {
+                      int idx = e->xbutton.y / 32;
+                      menu_open = 0; draw_topbar(); draw_menu();
+                      if (idx >= 0 && idx < napps) run_cmd(apps[idx].cmd);
+                      else if (idx == 6) run_cmd("gunitctl reboot");
+                      else if (idx == 7) run_cmd("gunitctl poweroff");
+                      return;
+                  }
+                  if (menu_open) { menu_open = 0; draw_topbar(); draw_menu(); }
+
+                  if (w == dock) {
+                      int step = cfg_dock_size + 12;
+                      int pos = (cfg_dock_pos == 0) ? e->xbutton.x : e->xbutton.y;
+                      int slot = (pos - 8) / step;
+                      if (slot >= 0 && slot < napps) {
+                          run_cmd(apps[slot].cmd);
+                      } else if (slot >= napps) {
+                          int target = slot - napps, cur = 0;
+                          for (int i = 0; i < nwins; i++) {
+                              if (!wins[i].minimized) continue;
+                              if (cur == target) {
+                                  wins[i].minimized = 0;
+                                  magic_lamp_animate(&wins[i], 0, slot);
+                                  XMoveResizeWindow(dpy, wins[i].frame, wins[i].x, wins[i].y,
+                                                    wins[i].w + 2, wins[i].h + TITLE_H + 2);
+                                  XMapRaised(dpy, wins[i].frame);
+                                  XSetInputFocus(dpy, wins[i].client, RevertToPointerRoot, CurrentTime);
+                                  draw_frame(i);
+                                  draw_dock();
+                                  break;
+                              }
+                              cur++;
+                          }
+                      }
+                      return;
+                  }
+
+                  int idx = find_by_frame(w);
+                  if (idx >= 0) {
+                      XRaiseWindow(dpy, wins[idx].frame);
+                      XSetInputFocus(dpy, wins[idx].client, RevertToPointerRoot, CurrentTime);
+                      int rx = wins[idx].w - 78;
+                      if (e->xbutton.y <= TITLE_H && e->xbutton.x >= rx) {
+                          if (e->xbutton.x < rx + 24) {
+                              int slot = total_dock_items();
+                              wins[idx].minimized = 1;
+                              magic_lamp_animate(&wins[idx], 1, slot);
+                              XUnmapWindow(dpy, wins[idx].frame);
+                              draw_dock();
+                          } else if (e->xbutton.x < rx + 50) {
+                              int sw = DisplayWidth(dpy, scr), sh = DisplayHeight(dpy, scr);
+                              if (!wins[idx].maximized) {
+                                  wins[idx].sx = wins[idx].x; wins[idx].sy = wins[idx].y;
+                                  wins[idx].sw = wins[idx].w; wins[idx].sh = wins[idx].h;
+                                  wins[idx].x = 0; wins[idx].y = TOP_H;
+                                  wins[idx].w = sw - 2;
+                                  wins[idx].h = sh - TOP_H - (cfg_dock_size + 28) - TITLE_H;
+                                  wins[idx].maximized = 1;
+                              } else {
+                                  wins[idx].x = wins[idx].sx; wins[idx].y = wins[idx].sy;
+                                  wins[idx].w = wins[idx].sw; wins[idx].h = wins[idx].sh;
+                                  wins[idx].maximized = 0;
+                              }
+                              XMoveResizeWindow(dpy, wins[idx].frame, wins[idx].x, wins[idx].y,
+                                                wins[idx].w + 2, wins[idx].h + TITLE_H + 2);
+                              XResizeWindow(dpy, wins[idx].client, wins[idx].w, wins[idx].h);
+                              draw_frame(idx);
+                          } else {
+                              close_client(idx);
+                          }
+                      } else if (e->xbutton.y <= TITLE_H) {
+                          drag_idx = idx;
+                          drag_sx = e->xbutton.x_root; drag_sy = e->xbutton.y_root;
+                          drag_wx = wins[idx].x; drag_wy = wins[idx].y;
+                      }
+                  }
+              }
+          }
+
+          int main(void) {
+              signal(SIGCHLD, SIG_IGN);
+              signal(SIGUSR1, on_usr1);
+
+              FILE *pf = fopen("/run/octodesk.pid", "w");
+              if (pf) { fprintf(pf, "%d\n", getpid()); fclose(pf); }
+
+              dpy = XOpenDisplay(NULL);
+              if (!dpy) return 1;
+              scr = DefaultScreen(dpy);
+              root = RootWindow(dpy, scr);
+              gc = XCreateGC(dpy, root, 0, NULL);
+              font = XftFontOpenName(dpy, scr, "DejaVu Sans-10");
+              font_bold = XftFontOpenName(dpy, scr, "DejaVu Sans-10:bold");
+
+              load_config();
+              XSelectInput(dpy, root, SubstructureRedirectMask | SubstructureNotifyMask |
+                                      ExposureMask | ButtonPressMask);
+
+              int sw = DisplayWidth(dpy, scr);
+              topbar = XCreateSimpleWindow(dpy, root, 0, 0, sw, TOP_H, 0, 0, 0x091224);
+              XSelectInput(dpy, topbar, ExposureMask | ButtonPressMask);
+              XMapRaised(dpy, topbar);
+
+              int dx, dy, dw, dh;
+              dock_geometry(&dx, &dy, &dw, &dh);
+              dock = XCreateSimpleWindow(dpy, root, dx, dy, dw, dh, 0, 0, 0x0b162d);
+              XSelectInput(dpy, dock, ExposureMask | ButtonPressMask | PointerMotionMask |
+                                      EnterWindowMask | LeaveWindowMask);
+              XMapRaised(dpy, dock);
+
+              menu_win = XCreateSimpleWindow(dpy, root, 6, TOP_H + 2, 220, 270, 0, 0, 0x0c1730);
+              XSelectInput(dpy, menu_win, ExposureMask | ButtonPressMask);
+
+              draw_wallpaper();
+              draw_topbar();
+              draw_dock();
+              XFlush(dpy);
+
+              int xfd = ConnectionNumber(dpy);
+              time_t last_tick = 0;
+
+              for (;;) {
+                  if (need_reload) {
+                      need_reload = 0;
+                      load_config();
+                      dock_hidden = 0;
+                      draw_wallpaper();
+                      draw_topbar();
+                      draw_dock();
+                      for (int i = 0; i < nwins; i++) draw_frame(i);
+                  }
+                  while (XPending(dpy) > 0) {
+                      XEvent ev;
+                      XNextEvent(dpy, &ev);
+                      handle_event(&ev);
+                  }
+                  time_t now = time(NULL);
+                  if (now != last_tick) {
+                      last_tick = now;
+                      draw_topbar();
+                  }
+                  fd_set fds;
+                  FD_ZERO(&fds);
+                  FD_SET(xfd, &fds);
+                  struct timeval tv = {0, 250000};
+                  select(xfd + 1, &fds, NULL, NULL, &tv);
+              }
+          }
+          EOF
+
+      - name: Write OctoSettings GUI source
+        run: |
+          cat > octopus/src/octosettings.c <<'EOF'
+          #define _GNU_SOURCE
+          #include <X11/Xlib.h>
+          #include <X11/Xft/Xft.h>
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <string.h>
+          #include <signal.h>
+
+          static Display *dpy;
+          static int scr;
+          static Window win;
+          static GC gc;
+          static XftFont *font, *font_b;
+
+          static int accent_idx = 0;
+          static int dock_pos = 0;
+          static int dock_size = 48;
+          static int dock_zoom = 1;
+          static int dock_autohide = 0;
+          static int magic_lamp = 1;
+          static int anim_speed = 1;
+          static int kbd_idx = 0;
+
+          static const char *accents_hex[] = {"27d3ff", "7a5cff", "10b981", "f59e0b", "ef4444"};
+          static const char *accents_name[] = {"Cyan", "Purple", "Emerald", "Amber", "Crimson"};
+
+          static void draw_str(int x, int y, unsigned long rgb, XftFont *fn, const char *s) {
+              XftDraw *d = XftDrawCreate(dpy, win, DefaultVisual(dpy, scr), DefaultColormap(dpy, scr));
+              XRenderColor rc = {
+                  (unsigned short)(((rgb >> 16) & 0xff) * 257),
+                  (unsigned short)(((rgb >> 8) & 0xff) * 257),
+                  (unsigned short)((rgb & 0xff) * 257), 0xffff
+              };
+              XftColor c;
+              XftColorAllocValue(dpy, DefaultVisual(dpy, scr), DefaultColormap(dpy, scr), &rc, &c);
+              XftDrawStringUtf8(d, &c, fn, x, y, (const FcChar8 *)s, (int)strlen(s));
+              XftColorFree(dpy, DefaultVisual(dpy, scr), DefaultColormap(dpy, scr), &c);
+              XftDrawDestroy(d);
+          }
+
+          static void btn(int x, int y, int w, int h, int active, const char *lbl) {
+              XSetForeground(dpy, gc, active ? 0x27d3ff : 0x16294b);
+              XFillRectangle(dpy, win, gc, x, y, w, h);
+              XSetForeground(dpy, gc, 0x3b639e);
+              XDrawRectangle(dpy, win, gc, x, y, w - 1, h - 1);
+              draw_str(x + 10, y + 20, active ? 0x04101f : 0xe8f1ff, font_b, lbl);
+          }
+
+          static void save_and_apply(void) {
+              system("mkdir -p /etc/octopus ~/.config/octopus");
+              FILE *f = fopen("/etc/octopus/desk.conf", "w");
+              if (f) {
+                  fprintf(f, "accent=%s\nbg1=050b18\nbg2=0e2348\ndock_pos=%d\n"
+                             "dock_size=%d\ndock_zoom=%d\ndock_autohide=%d\n"
+                             "magic_lamp=%d\nanim_speed=%d\n",
+                          accents_hex[accent_idx], dock_pos, dock_size,
+                          dock_zoom, dock_autohide, magic_lamp, anim_speed);
+                  fclose(f);
+              }
+              FILE *pf = fopen("/run/octodesk.pid", "r");
+              if (pf) {
+                  int pid = 0;
+                  if (fscanf(pf, "%d", &pid) == 1 && pid > 1) kill(pid, SIGUSR1);
+                  fclose(pf);
+              }
+          }
+
+          static void redraw(void) {
+              XSetForeground(dpy, gc, 0x071124);
+              XFillRectangle(dpy, win, gc, 0, 0, 560, 480);
+              draw_str(20, 34, 0x27d3ff, font_b, "OctoSettings - Appearance & System");
+
+              draw_str(20, 74, 0xe8f1ff, font, "Accent Color:");
+              for (int i = 0; i < 5; i++)
+                  btn(150 + i * 78, 52, 72, 30, accent_idx == i, accents_name[i]);
+
+              draw_str(20, 122, 0xe8f1ff, font, "Dock Position:");
+              btn(150, 100, 90, 30, dock_pos == 0, "Bottom");
+              btn(248, 100, 90, 30, dock_pos == 1, "Left");
+              btn(346, 100, 90, 30, dock_pos == 2, "Right");
+
+              draw_str(20, 170, 0xe8f1ff, font, "Dock Size:");
+              btn(150, 148, 90, 30, dock_size == 40, "Small");
+              btn(248, 148, 90, 30, dock_size == 48, "Medium");
+              btn(346, 148, 90, 30, dock_size == 60, "Large");
+
+              draw_str(20, 218, 0xe8f1ff, font, "Dock Hover Zoom:");
+              btn(150, 196, 90, 30, dock_zoom == 1, "ON");
+              btn(248, 196, 90, 30, dock_zoom == 0, "OFF");
+
+              draw_str(20, 266, 0xe8f1ff, font, "Dock Auto-Hide:");
+              btn(150, 244, 90, 30, dock_autohide == 1, "ON");
+              btn(248, 244, 90, 30, dock_autohide == 0, "OFF");
+
+              draw_str(20, 314, 0xe8f1ff, font, "Magic Lamp Effect:");
+              btn(150, 292, 90, 30, magic_lamp == 1, "ON");
+              btn(248, 292, 90, 30, magic_lamp == 0, "OFF");
+
+              draw_str(20, 362, 0xe8f1ff, font, "Animation Speed:");
+              btn(150, 340, 90, 30, anim_speed == 0, "Fast");
+              btn(248, 340, 90, 30, anim_speed == 1, "Normal");
+              btn(346, 340, 90, 30, anim_speed == 2, "Slow");
+
+              draw_str(20, 410, 0xe8f1ff, font, "Keyboard Layout:");
+              btn(150, 388, 90, 30, kbd_idx == 0, "US");
+              btn(248, 388, 90, 30, kbd_idx == 1, "UA");
+              btn(346, 388, 120, 30, kbd_idx == 2, "US+UA Alt+Sh");
+
+              btn(150, 434, 180, 32, 0, "Open Display Tool");
+          }
+
+          int main(void) {
+              dpy = XOpenDisplay(NULL);
+              if (!dpy) return 1;
+              scr = DefaultScreen(dpy);
+              win = XCreateSimpleWindow(dpy, RootWindow(dpy, scr), 120, 80, 560, 480, 0, 0, 0x071124);
+              XStoreName(dpy, win, "OctoSettings");
+              XSelectInput(dpy, win, ExposureMask | ButtonPressMask);
+              gc = XCreateGC(dpy, win, 0, NULL);
+              font = XftFontOpenName(dpy, scr, "DejaVu Sans-10");
+              font_b = XftFontOpenName(dpy, scr, "DejaVu Sans-10:bold");
+              XMapWindow(dpy, win);
+
+              XEvent e;
+              for (;;) {
+                  XNextEvent(dpy, &e);
+                  if (e.type == Expose && e.xexpose.count == 0) redraw();
+                  else if (e.type == ButtonPress) {
+                      int x = e.xbutton.x, y = e.xbutton.y;
+                      if (y >= 52 && y <= 82) {
+                          for (int i = 0; i < 5; i++)
+                              if (x >= 150 + i * 78 && x <= 222 + i * 78) accent_idx = i;
+                      } else if (y >= 100 && y <= 130) {
+                          if (x >= 150 && x < 240) dock_pos = 0;
+                          else if (x >= 248 && x < 338) dock_pos = 1;
+                          else if (x >= 346 && x < 436) dock_pos = 2;
+                      } else if (y >= 148 && y <= 178) {
+                          if (x >= 150 && x < 240) dock_size = 40;
+                          else if (x >= 248 && x < 338) dock_size = 48;
+                          else if (x >= 346 && x < 436) dock_size = 60;
+                      } else if (y >= 196 && y <= 226) {
+                          if (x >= 150 && x < 240) dock_zoom = 1;
+                          else if (x >= 248 && x < 338) dock_zoom = 0;
+                      } else if (y >= 244 && y <= 274) {
+                          if (x >= 150 && x < 240) dock_autohide = 1;
+                          else if (x >= 248 && x < 338) dock_autohide = 0;
+                      } else if (y >= 292 && y <= 322) {
+                          if (x >= 150 && x < 240) magic_lamp = 1;
+                          else if (x >= 248 && x < 338) magic_lamp = 0;
+                      } else if (y >= 340 && y <= 370) {
+                          if (x >= 150 && x < 240) anim_speed = 0;
+                          else if (x >= 248 && x < 338) anim_speed = 1;
+                          else if (x >= 346 && x < 436) anim_speed = 2;
+                      } else if (y >= 388 && y <= 418) {
+                          if (x >= 150 && x < 240) { kbd_idx = 0; system("setxkbmap us 2>/dev/null &"); }
+                          else if (x >= 248 && x < 338) { kbd_idx = 1; system("setxkbmap ua 2>/dev/null &"); }
+                          else if (x >= 346 && x < 466) { kbd_idx = 2; system("setxkbmap us,ua -option grp:alt_shift_toggle 2>/dev/null &"); }
+                      } else if (y >= 434 && y <= 466 && x >= 150 && x <= 330) {
+                          system("xterm -T 'Display' -e sh -c 'xrandr; echo; echo Run: xrandr -s 1280x720; exec sh' &");
+                      }
+                      save_and_apply();
+                      redraw();
+                  }
+              }
+          }
+          EOF
+
+      - name: Write OctoFiles GUI file manager source
+        run: |
+          cat > octopus/src/octofiles.c <<'EOF'
+          #define _GNU_SOURCE
+          #include <X11/Xlib.h>
+          #include <X11/Xft/Xft.h>
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <string.h>
+          #include <dirent.h>
+          #include <sys/stat.h>
+          #include <unistd.h>
+
+          #define MAX_ITEMS 256
+
+          typedef struct {
+              char name[256];
+              int is_dir;
+              long long size;
+          } Item;
+
+          static Display *dpy;
+          static int scr;
+          static Window win;
+          static GC gc;
+          static XftFont *font, *font_b;
+          static char cwd[512] = "/";
+          static Item items[MAX_ITEMS];
+          static int nitems = 0, scroll_off = 0;
+
+          static void load_dir(const char *path) {
+              DIR *d = opendir(path);
+              if (!d) return;
+              snprintf(cwd, sizeof(cwd), "%s", path);
+              nitems = 0; scroll_off = 0;
+              struct dirent *e;
+              while ((e = readdir(d)) && nitems < MAX_ITEMS) {
+                  if (!strcmp(e->d_name, ".")) continue;
+                  char full[768];
+                  snprintf(full, sizeof(full), "%s/%s", cwd, e->d_name);
+                  struct stat st = {0};
+                  stat(full, &st);
+                  snprintf(items[nitems].name, sizeof(items[nitems].name), "%s", e->d_name);
+                  items[nitems].is_dir = S_ISDIR(st.st_mode);
+                  items[nitems].size = st.st_size;
+                  nitems++;
+              }
+              closedir(d);
+          }
+
+          static void draw_str(int x, int y, unsigned long rgb, XftFont *fn, const char *s) {
+              XftDraw *d = XftDrawCreate(dpy, win, DefaultVisual(dpy, scr), DefaultColormap(dpy, scr));
+              XRenderColor rc = {
+                  (unsigned short)(((rgb >> 16) & 0xff) * 257),
+                  (unsigned short)(((rgb >> 8) & 0xff) * 257),
+                  (unsigned short)((rgb & 0xff) * 257), 0xffff
+              };
+              XftColor c;
+              XftColorAllocValue(dpy, DefaultVisual(dpy, scr), DefaultColormap(dpy, scr), &rc, &c);
+              XftDrawStringUtf8(d, &c, fn, x, y, (const FcChar8 *)s, (int)strlen(s));
+              XftColorFree(dpy, DefaultVisual(dpy, scr), DefaultColormap(dpy, scr), &c);
+              XftDrawDestroy(d);
+          }
+
+          static void redraw(void) {
+              XSetForeground(dpy, gc, 0x071124);
+              XFillRectangle(dpy, win, gc, 0, 0, 620, 440);
+              XSetForeground(dpy, gc, 0x102242);
+              XFillRectangle(dpy, win, gc, 0, 0, 620, 42);
+              XSetForeground(dpy, gc, 0x1e3a6b);
+              XFillRectangle(dpy, win, gc, 10, 8, 56, 26);
+              XFillRectangle(dpy, win, gc, 72, 8, 66, 26);
+              draw_str(22, 26, 0x27d3ff, font_b, "Up");
+              draw_str(84, 26, 0xe8f1ff, font_b, "Home");
+              draw_str(152, 26, 0xe8f1ff, font, cwd);
+
+              int y = 52;
+              for (int i = scroll_off; i < nitems && y < 426; i++, y += 24) {
+                  XSetForeground(dpy, gc, (i % 2) ? 0x0a1730 : 0x071124);
+                  XFillRectangle(dpy, win, gc, 10, y, 600, 22);
+                  draw_str(18, y + 16, items[i].is_dir ? 0x27d3ff : 0xe8f1ff,
+                           items[i].is_dir ? font_b : font, items[i].name);
+                  char sz[32];
+                  if (items[i].is_dir) strcpy(sz, "<DIR>");
+                  else snprintf(sz, sizeof(sz), "%lld B", items[i].size);
+                  draw_str(520, y + 16, 0x8fa6c7, font, sz);
+              }
+          }
+
+          int main(void) {
+              dpy = XOpenDisplay(NULL);
+              if (!dpy) return 1;
+              scr = DefaultScreen(dpy);
+              win = XCreateSimpleWindow(dpy, RootWindow(dpy, scr), 140, 100, 620, 440, 0, 0, 0x071124);
+              XStoreName(dpy, win, "OctoFiles");
+              XSelectInput(dpy, win, ExposureMask | ButtonPressMask);
+              gc = XCreateGC(dpy, win, 0, NULL);
+              font = XftFontOpenName(dpy, scr, "DejaVu Sans-10");
+              font_b = XftFontOpenName(dpy, scr, "DejaVu Sans-10:bold");
+              const char *home = getenv("HOME");
+              load_dir(home ? home : "/");
+              XMapWindow(dpy, win);
+
+              XEvent e;
+              for (;;) {
+                  XNextEvent(dpy, &e);
+                  if (e.type == Expose && e.xexpose.count == 0) redraw();
+                  else if (e.type == ButtonPress) {
+                      if (e.xbutton.button == 4 && scroll_off > 0) { scroll_off--; redraw(); continue; }
+                      if (e.xbutton.button == 5 && scroll_off + 1 < nitems) { scroll_off++; redraw(); continue; }
+                      if (e.xbutton.y < 42) {
+                          if (e.xbutton.x >= 10 && e.xbutton.x <= 66) {
+                              char *sl = strrchr(cwd, '/');
+                              if (sl && sl != cwd) *sl = 0; else strcpy(cwd, "/");
+                              load_dir(cwd);
+                          } else if (e.xbutton.x >= 72 && e.xbutton.x <= 138) {
+                              load_dir(home ? home : "/");
+                          }
+                          redraw();
+                      } else {
+                          int idx = scroll_off + (e.xbutton.y - 52) / 24;
+                          if (idx >= 0 && idx < nitems) {
+                              char full[768];
+                              snprintf(full, sizeof(full), "%s%s%s",
+                                       strcmp(cwd, "/") ? cwd : "", "/", items[idx].name);
+                              if (items[idx].is_dir) {
+                                  if (!strcmp(items[idx].name, "..")) {
+                                      char *sl = strrchr(cwd, '/');
+                                      if (sl && sl != cwd) *sl = 0; else strcpy(cwd, "/");
+                                      load_dir(cwd);
+                                  } else {
+                                      load_dir(full);
+                                  }
+                                  redraw();
+                              } else {
+                                  size_t len = strlen(full);
+                                  char cmd[1024];
+                                  if (len > 5 && !strcmp(full + len - 5, ".fgcv"))
+                                      snprintf(cmd, sizeof(cmd), "xterm -e sh -c 'mfc install \"%s\"; read p' &", full);
+                                  else
+                                      snprintf(cmd, sizeof(cmd), "xterm -e nano \"%s\" &", full);
+                                  system(cmd);
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+          EOF
+
+      - name: Write OctoInstall graphical installer source
+        run: |
+          cat > octopus/src/octoinstall.c <<'EOF'
+          #define _GNU_SOURCE
+          #include <X11/Xlib.h>
+          #include <X11/Xutil.h>
+          #include <X11/keysym.h>
+          #include <X11/Xft/Xft.h>
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <string.h>
+          #include <unistd.h>
+          #include <fcntl.h>
+          #include <sys/wait.h>
+
+          typedef struct {
+              char dev[64];
+              char label[192];
+          } DiskInfo;
+
+          static Display *dpy;
+          static int scr;
+          static Window win;
+          static GC gc;
+          static XftFont *font, *font_b;
+
+          static int step = 0;      /* 0=welcome, 1=disk, 2=confirm, 3=user, 4=installing, 5=done */
+          static int uk = 0;        /* 0=EN, 1=UA */
+          static int is_uefi = 0;
+          static DiskInfo disks[16];
+          static int ndisks = 0, sel_disk = -1;
+
+          static char confirm_txt[64] = "";
+          static char host_txt[64] = "octopus";
+          static char user_txt[64] = "user";
+          static char pass_txt[64] = "";
+          static int active_field = 0; /* 0=host, 1=user, 2=pass */
+
+          static FILE *inst_pipe = NULL;
+          static pid_t inst_pid = -1;
+          static int progress = 0, install_ok = 0;
+          static char logs[12][128];
+          static int nlogs = 0;
+
+          static void scan_disks(void) {
+              ndisks = 0;
+              FILE *p = popen("lsblk -dnbo NAME,SIZE,MODEL 2>/dev/null", "r");
+              if (!p) return;
+              char line[256];
+              while (fgets(line, sizeof(line), p) && ndisks < 16) {
+                  char name[64] = {0}, model[128] = {0};
+                  unsigned long long sz = 0;
+                  if (sscanf(line, "%63s %llu %127[^\n]", name, &sz, model) >= 2) {
+                      if (!strncmp(name, "loop", 4) || !strncmp(name, "sr", 2) || !strncmp(name, "zram", 4))
+                          continue;
+                      snprintf(disks[ndisks].dev, sizeof(disks[ndisks].dev), "/dev/%s", name);
+                      double gb = (double)sz / (1024.0 * 1024.0 * 1024.0);
+                      snprintf(disks[ndisks].label, sizeof(disks[ndisks].label),
+                               "/dev/%s  —  %.1f GB  (%s)", name, gb, model[0] ? model : "Disk");
+                      ndisks++;
+                  }
+              }
+              pclose(p);
+          }
+
+          static void draw_str(int x, int y, unsigned long rgb, XftFont *fn, const char *s) {
+              XftDraw *d = XftDrawCreate(dpy, win, DefaultVisual(dpy, scr), DefaultColormap(dpy, scr));
+              XRenderColor rc = {
+                  (unsigned short)(((rgb >> 16) & 0xff) * 257),
+                  (unsigned short)(((rgb >> 8) & 0xff) * 257),
+                  (unsigned short)((rgb & 0xff) * 257), 0xffff
+              };
+              XftColor c;
+              XftColorAllocValue(dpy, DefaultVisual(dpy, scr), DefaultColormap(dpy, scr), &rc, &c);
+              XftDrawStringUtf8(d, &c, fn, x, y, (const FcChar8 *)s, (int)strlen(s));
+              XftColorFree(dpy, DefaultVisual(dpy, scr), DefaultColormap(dpy, scr), &c);
+              XftDrawDestroy(d);
+          }
+
+          static void btn(int x, int y, int w, int h, unsigned long bg, unsigned long fg, const char *lbl) {
+              XSetForeground(dpy, gc, bg);
+              XFillRectangle(dpy, win, gc, x, y, w, h);
+              XSetForeground(dpy, gc, 0x3b639e);
+              XDrawRectangle(dpy, win, gc, x, y, w - 1, h - 1);
+              draw_str(x + 14, y + 23, fg, font_b, lbl);
+          }
+
+          static void input_box(int x, int y, int w, int focused, const char *txt, int mask) {
+              XSetForeground(dpy, gc, 0x030814);
+              XFillRectangle(dpy, win, gc, x, y, w, 32);
+              XSetForeground(dpy, gc, focused ? 0x27d3ff : 0x2e4a7d);
+              XDrawRectangle(dpy, win, gc, x, y, w - 1, 31);
+              if (mask) {
+                  char stars[64];
+                  int n = (int)strlen(txt);
+                  if (n > 60) n = 60;
+                  memset(stars, '*', n); stars[n] = 0;
+                  draw_str(x + 10, y + 21, 0xe8f1ff, font, stars);
+              } else {
+                  draw_str(x + 10, y + 21, 0xe8f1ff, font, txt);
+              }
+          }
+
+          static void redraw(void) {
+              XSetForeground(dpy, gc, 0x071124);
+              XFillRectangle(dpy, win, gc, 0, 0, 660, 480);
+              XSetForeground(dpy, gc, 0x0c1b36);
+              XFillRectangle(dpy, win, gc, 0, 0, 660, 56);
+              draw_str(24, 34, 0x27d3ff, font_b,
+                       uk ? "OctoInstall — Встановлення Octopus Linux"
+                          : "OctoInstall — Octopus Linux Installer");
+
+              if (step == 0) {
+                  draw_str(24, 100, 0xe8f1ff, font_b,
+                           uk ? "Оберіть мову / Choose language:" : "Choose language / Оберіть мову:");
+                  btn(24, 124, 180, 36, uk == 0 ? 0x27d3ff : 0x16294b, uk == 0 ? 0x04101f : 0xe8f1ff, "English");
+                  btn(220, 124, 180, 36, uk == 1 ? 0x27d3ff : 0x16294b, uk == 1 ? 0x04101f : 0xe8f1ff, "Українська");
+                  char fw[128];
+                  snprintf(fw, sizeof(fw), "%s: %s",
+                           uk ? "Режим завантаження" : "Firmware mode",
+                           is_uefi ? "UEFI (GPT + ESP)" : "Legacy BIOS (MBR)");
+                  draw_str(24, 200, 0x8fa6c7, font, fw);
+                  draw_str(24, 240, 0xffb84d, font,
+                           uk ? "Увага: це тестова версія. Використовуйте на VM або запасному ПК."
+                              : "Warning: Alpha installer. Test in a VM or spare PC first.");
+                  btn(500, 420, 130, 36, 0x27d3ff, 0x04101f, uk ? "Далі ->" : "Next ->");
+              } else if (step == 1) {
+                  draw_str(24, 96, 0xe8f1ff, font_b,
+                           uk ? "Оберіть диск для встановлення:" : "Select target disk:");
+                  for (int i = 0; i < ndisks && i < 7; i++) {
+                      btn(24, 114 + i * 40, 610, 34, sel_disk == i ? 0x27d3ff : 0x102242,
+                          sel_disk == i ? 0x04101f : 0xe8f1ff, disks[i].label);
+                  }
+                  if (ndisks == 0)
+                      draw_str(24, 140, 0xff6b6b, font, uk ? "Диски не знайдено" : "No target disks found");
+                  btn(24, 420, 130, 36, 0x16294b, 0xe8f1ff, uk ? "<- Назад" : "<- Back");
+                  if (sel_disk >= 0)
+                      btn(500, 420, 130, 36, 0x27d3ff, 0x04101f, uk ? "Далі ->" : "Next ->");
+              } else if (step == 2) {
+                  draw_str(24, 100, 0xff6b6b, font_b,
+                           uk ? "УВАГА! Усі дані на вибраному диску буде ПОВНІСТЮ СТЕРТО!"
+                              : "WARNING! ALL DATA ON THIS DISK WILL BE PERMANENTLY ERASED!");
+                  draw_str(24, 138, 0xe8f1ff, font, disks[sel_disk].label);
+                  const char *short_dev = strrchr(disks[sel_disk].dev, '/') + 1;
+                  char prompt[160];
+                  snprintf(prompt, sizeof(prompt),
+                           uk ? "Щоб підтвердити, введіть '%s':" : "Type '%s' to confirm erasure:", short_dev);
+                  draw_str(24, 190, 0xffb84d, font_b, prompt);
+                  input_box(24, 210, 300, 1, confirm_txt, 0);
+                  btn(24, 420, 130, 36, 0x16294b, 0xe8f1ff, uk ? "<- Назад" : "<- Back");
+                  if (!strcmp(confirm_txt, short_dev))
+                      btn(500, 420, 130, 36, 0x27d3ff, 0x04101f, uk ? "Далі ->" : "Next ->");
+              } else if (step == 3) {
+                  draw_str(24, 96, 0xe8f1ff, font_b, uk ? "Обліковий запис:" : "System & User Account:");
+                  draw_str(24, 136, 0x8fa6c7, font, uk ? "Ім'я комп'ютера:" : "Hostname:");
+                  input_box(24, 146, 360, active_field == 0, host_txt, 0);
+                  draw_str(24, 206, 0x8fa6c7, font, uk ? "Ім'я користувача:" : "Username:");
+                  input_box(24, 216, 360, active_field == 1, user_txt, 0);
+                  draw_str(24, 276, 0x8fa6c7, font, uk ? "Пароль:" : "Password:");
+                  input_box(24, 286, 360, active_field == 2, pass_txt, 1);
+                  btn(24, 420, 130, 36, 0x16294b, 0xe8f1ff, uk ? "<- Назад" : "<- Back");
+                  if (host_txt[0] && user_txt[0] && pass_txt[0])
+                      btn(470, 420, 160, 36, 0x10b981, 0x04101f, uk ? "Встановити" : "Install Now");
+              } else if (step == 4) {
+                  draw_str(24, 96, 0x27d3ff, font_b, uk ? "Встановлення Octopus Linux..." : "Installing Octopus Linux...");
+                  XSetForeground(dpy, gc, 0x102242);
+                  XFillRectangle(dpy, win, gc, 24, 114, 610, 24);
+                  XSetForeground(dpy, gc, 0x10b981);
+                  XFillRectangle(dpy, win, gc, 24, 114, (610 * progress) / 100, 24);
+                  for (int i = 0; i < nlogs; i++)
+                      draw_str(24, 170 + i * 22, 0x8fa6c7, font, logs[i]);
+              } else if (step == 5) {
+                  draw_str(24, 120, install_ok ? 0x10b981 : 0xff6b6b, font_b,
+                           install_ok ? (uk ? "Встановлення завершено!" : "Installation Complete!")
+                                      : (uk ? "Помилка встановлення!" : "Installation Failed!"));
+                  for (int i = 0; i < nlogs; i++)
+                      draw_str(24, 160 + i * 20, 0x8fa6c7, font, logs[i]);
+                  btn(24, 420, 160, 36, 0x16294b, 0xe8f1ff, uk ? "Закрити" : "Close");
+                  if (install_ok)
+                      btn(460, 420, 170, 36, 0x27d3ff, 0x04101f, uk ? "Перезавантажити" : "Reboot Now");
+              }
+          }
+
+          static void start_install(void) {
+              step = 4; progress = 5; nlogs = 0;
+              char cmd[512];
+              snprintf(cmd, sizeof(cmd),
+                       "doas /usr/lib/octopus/do-install.sh '%s' '%s' '%s' '%s' 2>&1 || "
+                       "/usr/lib/octopus/do-install.sh '%s' '%s' '%s' '%s' 2>&1",
+                       disks[sel_disk].dev, host_txt, user_txt, pass_txt,
+                       disks[sel_disk].dev, host_txt, user_txt, pass_txt);
+              int pfd[2];
+              if (pipe(pfd) == 0) {
+                  inst_pid = fork();
+                  if (inst_pid == 0) {
+                      close(pfd[0]);
+                      dup2(pfd[1], 1); dup2(pfd[1], 2);
+                      close(pfd[1]);
+                      execl("/bin/sh", "sh", "-c",
+                            "/usr/lib/octopus/do-install.sh \"$1\" \"$2\" \"$3\" \"$4\"",
+                            "sh", disks[sel_disk].dev, host_txt, user_txt, pass_txt, (char *)NULL);
+                      _exit(127);
+                  }
+                  close(pfd[1]);
+                  fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+                  inst_pipe = fdopen(pfd[0], "r");
+              }
+              redraw();
+          }
+
+          int main(void) {
+              is_uefi = (access("/sys/firmware/efi", F_OK) == 0);
+              scan_disks();
+              dpy = XOpenDisplay(NULL);
+              if (!dpy) return 1;
+              scr = DefaultScreen(dpy);
+              win = XCreateSimpleWindow(dpy, RootWindow(dpy, scr), 100, 70, 660, 480, 0, 0, 0x071124);
+              XStoreName(dpy, win, "OctoInstall");
+              XSelectInput(dpy, win, ExposureMask | ButtonPressMask | KeyPressMask);
+              gc = XCreateGC(dpy, win, 0, NULL);
+              font = XftFontOpenName(dpy, scr, "DejaVu Sans-10");
+              font_b = XftFontOpenName(dpy, scr, "DejaVu Sans-11:bold");
+              XMapWindow(dpy, win);
+
+              int xfd = ConnectionNumber(dpy);
+              for (;;) {
+                  while (XPending(dpy) > 0) {
+                      XEvent e;
+                      XNextEvent(dpy, &e);
+                      if (e.type == Expose && e.xexpose.count == 0) redraw();
+                      else if (e.type == ButtonPress) {
+                          int x = e.xbutton.x, y = e.xbutton.y;
+                          if (step == 0) {
+                              if (y >= 124 && y <= 160 && x >= 24 && x <= 204) uk = 0;
+                              else if (y >= 124 && y <= 160 && x >= 220 && x <= 400) uk = 1;
+                              else if (y >= 420 && y <= 456 && x >= 500) step = 1;
+                          } else if (step == 1) {
+                              if (y >= 420 && y <= 456 && x <= 154) step = 0;
+                              else if (y >= 420 && y <= 456 && x >= 500 && sel_disk >= 0) {
+                                  confirm_txt[0] = 0; step = 2;
+                              } else {
+                                  for (int i = 0; i < ndisks && i < 7; i++)
+                                      if (y >= 114 + i * 40 && y <= 148 + i * 40) sel_disk = i;
+                              }
+                          } else if (step == 2) {
+                              const char *sd = strrchr(disks[sel_disk].dev, '/') + 1;
+                              if (y >= 420 && y <= 456 && x <= 154) step = 1;
+                              else if (y >= 420 && y <= 456 && x >= 500 && !strcmp(confirm_txt, sd)) step = 3;
+                          } else if (step == 3) {
+                              if (y >= 146 && y <= 178) active_field = 0;
+                              else if (y >= 216 && y <= 248) active_field = 1;
+                              else if (y >= 286 && y <= 318) active_field = 2;
+                              else if (y >= 420 && y <= 456 && x <= 154) step = 2;
+                              else if (y >= 420 && y <= 456 && x >= 470 && host_txt[0] && user_txt[0] && pass_txt[0])
+                                  start_install();
+                          } else if (step == 5) {
+                              if (y >= 420 && y <= 456 && x <= 184) return 0;
+                              else if (y >= 420 && y <= 456 && x >= 460 && install_ok) system("gunitctl reboot");
+                          }
+                          redraw();
+                      } else if (e.type == KeyPress && (step == 2 || step == 3)) {
+                          char buf[16] = {0};
+                          KeySym ks;
+                          int n = XLookupString(&e.xkey, buf, sizeof(buf) - 1, &ks, NULL);
+                          char *target = (step == 2) ? confirm_txt :
+                                         (active_field == 0 ? host_txt :
+                                         (active_field == 1 ? user_txt : pass_txt));
+                          size_t len = strlen(target);
+                          if (ks == XK_BackSpace && len > 0) target[len - 1] = 0;
+                          else if (ks == XK_Tab && step == 3) active_field = (active_field + 1) % 3;
+                          else if (n > 0 && buf[0] >= 32 && buf[0] < 127 && len < 56) {
+                              target[len] = buf[0]; target[len + 1] = 0;
+                          }
+                          redraw();
+                      }
+                  }
+                  if (step == 4 && inst_pipe) {
+                      char line[256];
+                      while (fgets(line, sizeof(line), inst_pipe)) {
+                          line[strcspn(line, "\r\n")] = 0;
+                          if (nlogs < 12) snprintf(logs[nlogs++], 128, "%s", line);
+                          else {
+                              memmove(logs[0], logs[1], sizeof(logs[0]) * 11);
+                              snprintf(logs[11], 128, "%s", line);
+                          }
+                          if (progress < 95) progress += 10;
+                          if (strstr(line, "INSTALL_COMPLETE")) { progress = 100; install_ok = 1; }
+                          redraw();
+                      }
+                      int st = 0;
+                      if (inst_pid > 0 && waitpid(inst_pid, &st, WNOHANG) > 0) {
+                          fclose(inst_pipe); inst_pipe = NULL; inst_pid = -1;
+                          if (WIFEXITED(st) && WEXITSTATUS(st) == 0) install_ok = 1;
+                          step = 5;
+                          redraw();
+                      }
+                  }
+                  fd_set fds;
+                  FD_ZERO(&fds); FD_SET(xfd, &fds);
+                  struct timeval tv = {0, 150000};
+                  select(xfd + 1, &fds, NULL, NULL, &tv);
+              }
+          }
+          EOF
+
+      - name: Write MFC package manager, deb2fgcv, and Fedora command wrappers
+        run: |
+          cat > octopus/overlay/usr/bin/mfc <<'EOF'
+          #!/bin/sh
+          set -eu
+          DB=/var/lib/mfc/db
+          CACHE=/var/cache/mfc
+          REPOS=/etc/mfc/repos
+          mkdir -p "$DB" "$CACHE"
+
+          die() { echo "mfc: $*" >&2; exit 1; }
+          need_root() { [ "$(id -u)" = 0 ] || die "Run as root (or via doas)"; }
+          field() { sed -n "s/^$2=//p" "$1" | head -n 1; }
+          installed() { [ -d "$DB/$1" ]; }
+
+          install_fgcv() {
+              f=$1
+              [ -f "$f" ] || die "File not found: $f"
+              tmp=$(mktemp -d)
+              trap 'rm -rf "$tmp"' EXIT
+              tar -xzf "$f" -C "$tmp" ./.FGCV/info 2>/dev/null || die "Invalid .fgcv archive"
+              name=$(field "$tmp/.FGCV/info" name)
+              ver=$(field "$tmp/.FGCV/info" version)
+              rel=$(field "$tmp/.FGCV/info" release)
+              deps=$(field "$tmp/.FGCV/info" depends)
+              [ -n "$name" ] || die "Missing package name"
+              for d in $deps; do
+                  installed "$d" || install_by_name "$d"
+              done
+              echo "Installing $name $ver-$rel..."
+              tar -xzf "$f" -C /
+              rm -rf "$DB/$name"
+              mkdir -p "$DB/$name"
+              if [ -d /.FGCV ]; then
+                  mv /.FGCV/* "$DB/$name/" 2>/dev/null || true
+                  rmdir /.FGCV 2>/dev/null || rm -rf /.FGCV
+              fi
+              [ -x "$DB/$name/post-install" ] && sh "$DB/$name/post-install"
+              rm -rf "$tmp"
+              trap - EXIT
+          }
+
+          install_by_name() {
+              line=$(grep "^$1|" "$CACHE/INDEX" 2>/dev/null | head -n 1 || true)
+              [ -n "$line" ] || die "Package '$1' not found. Run: mfc refresh"
+              file=$(echo "$line" | cut -d'|' -f3)
+              sha=$(echo "$line" | cut -d'|' -f4)
+              url=$(echo "$line" | cut -d'|' -f6)
+              wget -q -O "$CACHE/$file" "$url/$file" || die "Download failed: $file"
+              if [ -n "$sha" ]; then
+                  got=$(sha256sum "$CACHE/$file" | cut -d' ' -f1)
+                  [ "$got" = "$sha" ] || die "SHA256 mismatch for $file"
+              fi
+              install_fgcv "$CACHE/$file"
+          }
+
+          cmd_refresh() {
+              need_root
+              : > "$CACHE/INDEX.new"
+              while read -r url; do
+                  case "$url" in ''|\#*) continue ;; esac
+                  wget -q -O - "$url/INDEX" | awk -v u="$url" '{print $0 "|" u}' >> "$CACHE/INDEX.new" \
+                      || echo "mfc: unreachable repo $url" >&2
+              done < "$REPOS"
+              mv "$CACHE/INDEX.new" "$CACHE/INDEX"
+              echo "Metadata cache updated."
+          }
+
+          cmd_remove() {
+              need_root
+              for n in "$@"; do
+                  installed "$n" || { echo "mfc: $n is not installed"; continue; }
+                  if [ -f "$DB/$n/files" ]; then
+                      while read -r p; do [ -n "$p" ] && rm -f "/$p"; done < "$DB/$n/files"
+                  fi
+                  rm -rf "$DB/$n"
+                  echo "Removed $n"
+              done
+          }
+
+          cmd_build() {
+              d=${1%/}
+              [ -f "$d/.FGCV/info" ] || die "Missing $d/.FGCV/info"
+              (cd "$d" && find . \( -type f -o -type l \) ! -path './.FGCV/*' | sed 's|^\./||') > "$d/.FGCV/files"
+              out="$PWD/$(field "$d/.FGCV/info" name)-$(field "$d/.FGCV/info" version)-$(field "$d/.FGCV/info" release).fgcv"
+              tar -czf "$out" -C "$d" .
+              echo "Built: $out"
+          }
+
+          cmd_index() {
+              d=${1:-.}
+              : > "$d/INDEX"
+              for f in "$d"/*.fgcv; do
+                  [ -f "$f" ] || continue
+                  info=$(tar -xzOf "$f" ./.FGCV/info)
+                  n=$(echo "$info" | sed -n 's/^name=//p' | head -n1)
+                  v=$(echo "$info" | sed -n 's/^version=//p' | head -n1)-$(echo "$info" | sed -n 's/^release=//p' | head -n1)
+                  desc=$(echo "$info" | sed -n 's/^desc=//p' | head -n1)
+                  sha=$(sha256sum "$f" | cut -d' ' -f1)
+                  echo "$n|$v|$(basename "$f")|$sha|$desc" >> "$d/INDEX"
+              done
+              echo "Generated $d/INDEX"
+          }
+
+          cmd="${1:-help}"
+          [ "$#" -gt 0 ] && shift
+          args=""
+          for a in "$@"; do
+              case "$a" in -y|--yes|-q) ;; *) args="$args $a" ;; esac
+          done
+          set -- $args
+
+          case "$cmd" in
+              install)
+                  need_root; [ "$#" -gt 0 ] || die "Specify package or .fgcv file"
+                  for a in "$@"; do
+                      case "$a" in
+                          *.fgcv) install_fgcv "$a" ;;
+                          *.deb)  die "Convert first: mfc convert $a" ;;
+                          *)      installed "$a" && echo "$a already installed" || install_by_name "$a" ;;
+                      esac
+                  done ;;
+              remove|erase) cmd_remove "$@" ;;
+              refresh|makecache) cmd_refresh ;;
+              upgrade|update)
+                  cmd_refresh
+                  for n in $(ls "$DB" 2>/dev/null); do
+                      cur="$(field "$DB/$n/info" version)-$(field "$DB/$n/info" release)"
+                      new="$(grep "^$n|" "$CACHE/INDEX" 2>/dev/null | head -n1 | cut -d'|' -f2 || true)"
+                      [ -n "$new" ] && [ "$new" != "$cur" ] && install_by_name "$n"
+                  done ;;
+              search) [ -f "$CACHE/INDEX" ] && grep -i "${1:-}" "$CACHE/INDEX" | cut -d'|' -f1,2,5 | tr '|' ' ' || true ;;
+              info)   cat "$DB/${1:-}/info" 2>/dev/null || grep "^${1:-}|" "$CACHE/INDEX" 2>/dev/null || die "Not found" ;;
+              list)   for n in $(ls "$DB" 2>/dev/null); do echo "$n $(field "$DB/$n/info" version)-$(field "$DB/$n/info" release)"; done ;;
+              provides) grep -l "^${1#/}$" "$DB"/*/files 2>/dev/null | cut -d/ -f5 || true ;;
+              repolist) cat "$REPOS" ;;
+              convert) exec deb2fgcv "${1:-}" ;;
+              build) cmd_build "${1:-}" ;;
+              index) cmd_index "${1:-}" ;;
+              version|--version) echo "MFC 0.5 (FGCV native)" ;;
+              *)
+                  cat <<H
+          MFC - Octopus Linux Package Manager (.fgcv)
+            mfc install <pkg|file.fgcv>   mfc remove <pkg>
+            mfc update | upgrade          mfc refresh
+            mfc search <text>             mfc info <pkg>
+            mfc list                      mfc provides <file>
+            mfc convert <file.deb>        mfc build <dir>
+            mfc index <repo-dir>          mfc repolist
+          (Aliases: dnf, mcf)
+          H
+                  ;;
+          esac
+          EOF
+          chmod +x octopus/overlay/usr/bin/mfc
+          ln -sf mfc octopus/overlay/usr/bin/dnf
+          ln -sf mfc octopus/overlay/usr/bin/mcf
+
+          cat > octopus/overlay/usr/bin/deb2fgcv <<'EOF'
+          #!/bin/sh
+          set -eu
+          [ "$#" -eq 1 ] || { echo "Usage: deb2fgcv file.deb" >&2; exit 1; }
+          in=$(realpath "$1")
+          [ -f "$in" ] || { echo "File not found: $in" >&2; exit 1; }
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          mkdir -p "$tmp/pkg/.FGCV"
+          data=$(ar t "$in" | grep -E '^data\.tar(\.(xz|gz|zst|bz2))?$' | head -n1)
+          ctrl=$(ar t "$in" | grep -E '^control\.tar(\.(xz|gz|zst|bz2))?$' | head -n1)
+          [ -n "$data" ] && [ -n "$ctrl" ] || { echo "Invalid .deb" >&2; exit 1; }
+          ar p "$in" "$data" | tar -x -C "$tmp/pkg"
+          ar p "$in" "$ctrl" | tar -xOf - ./control > "$tmp/ctrl" 2>/dev/null || \
+              ar p "$in" "$ctrl" | tar -xOf - control > "$tmp/ctrl"
+          name=$(sed -n 's/^Package: //p' "$tmp/ctrl" | head -n1)
+          ver=$(sed -n 's/^Version: //p' "$tmp/ctrl" | head -n1)
+          desc=$(sed -n 's/^Description: //p' "$tmp/ctrl" | head -n1)
+          cat > "$tmp/pkg/.FGCV/info" <<I
+          fgcv=1
+          name=$name
+          version=$ver
+          release=deb1
+          arch=x86_64
+          depends=
+          desc=$desc
+          I
+          (cd "$tmp/pkg" && find . \( -type f -o -type l \) ! -path './.FGCV/*' | sed 's|^\./||') > "$tmp/pkg/.FGCV/files"
+          out="$PWD/$name-$ver-deb1.fgcv"
+          tar -czf "$out" -C "$tmp/pkg" .
+          echo "Converted: $out (verify glibc/library deps before installing)"
+          EOF
+          chmod +x octopus/overlay/usr/bin/deb2fgcv
+
+          cat > octopus/overlay/usr/bin/rpm <<'EOF'
+          #!/bin/sh
+          case "${1:-}" in
+              -qa) exec mfc list ;;
+              -qi) shift; exec mfc info "$@" ;;
+              -e)  shift; exec mfc remove "$@" ;;
+              *)   echo "Octopus RPM command wrapper (supports -qa, -qi, -e)"; exit 1 ;;
+          esac
+          EOF
+          chmod +x octopus/overlay/usr/bin/rpm
+
+      - name: Write disk installer backend, Gunit scripts, and branding
+        run: |
+          cat > octopus/overlay/usr/lib/octopus/do-install.sh <<'EOF'
+          #!/bin/sh
+          set -eu
+          DISK="${1:?}"
+          HOSTN="${2:?}"
+          USERN="${3:?}"
+          PASSW="${4:?}"
+
+          echo "Preparing disk $DISK..."
+          umount -R /mnt/target 2>/dev/null || true
+          mkdir -p /mnt/target
+
+          case "$DISK" in
+              *nvme*|*mmcblk*) P1="${DISK}p1"; P2="${DISK}p2" ;;
+              *)               P1="${DISK}1";  P2="${DISK}2" ;;
+          esac
+
+          if [ -d /sys/firmware/efi ]; then
+              echo "Partitioning GPT for UEFI..."
+              parted -s "$DISK" mklabel gpt
+              parted -s "$DISK" mkpart ESP fat32 1MiB 513MiB
+              parted -s "$DISK" set 1 esp on
+              parted -s "$DISK" mkpart primary ext4 513MiB 100%
+              sleep 2
+              udevadm settle 2>/dev/null || true
+              echo "Formatting EFI + ext4..."
+              mkfs.fat -F32 -n OCTO_EFI "$P1"
+              mkfs.ext4 -F -L OCTO_ROOT "$P2"
+              ROOT_P="$P2"; EFI_P="$P1"
+          else
+              echo "Partitioning MBR for BIOS..."
+              parted -s "$DISK" mklabel msdos
+              parted -s "$DISK" mkpart primary ext4 1MiB 100%
+              parted -s "$DISK" set 1 boot on
+              sleep 2
+              udevadm settle 2>/dev/null || true
+              echo "Formatting ext4..."
+              mkfs.ext4 -F -L OCTO_ROOT "$P1"
+              ROOT_P="$P1"; EFI_P=""
+          fi
+
+          mount "$ROOT_P" /mnt/target
+          if [ -n "$EFI_P" ]; then
+              mkdir -p /mnt/target/boot/efi
+              mount "$EFI_P" /mnt/target/boot/efi
+          fi
+
+          echo "Copying Octopus Linux filesystem..."
+          SRC=/run/live/lower
+          [ -d "$SRC/usr" ] || SRC=/
+          tar --one-file-system --exclude='./proc/*' --exclude='./sys/*' \
+              --exclude='./dev/*' --exclude='./run/*' --exclude='./tmp/*' \
+              --exclude='./mnt/*' -C "$SRC" -cf - . | tar -C /mnt/target -xf -
+
+          mkdir -p /mnt/target/{proc,sys,dev,run,tmp,mnt,boot/grub}
+          chmod 1777 /mnt/target/tmp
+
+          if [ -f /run/live/media/boot/vmlinuz ]; then
+              cp /run/live/media/boot/vmlinuz /mnt/target/boot/vmlinuz
+          fi
+
+          ROOT_UUID=$(blkid -s UUID -o value "$ROOT_P")
+          ROOT_PARTUUID=$(blkid -s PARTUUID -o value "$ROOT_P")
+          echo "UUID=$ROOT_UUID / ext4 rw,relatime 0 1" > /mnt/target/etc/fstab
+          if [ -n "$EFI_P" ]; then
+              EFI_UUID=$(blkid -s UUID -o value "$EFI_P")
+              echo "UUID=$EFI_UUID /boot/efi vfat umask=0077 0 2" >> /mnt/target/etc/fstab
+          fi
+
+          echo "$HOSTN" > /mnt/target/etc/hostname
+          rm -f /mnt/target/etc/doas.d/live.conf
+          echo "permit persist :wheel" > /mnt/target/etc/doas.d/wheel.conf
+
+          echo "Creating user $USERN..."
+          chroot /mnt/target useradd -m -s /bin/sh -G wheel,audio,video,input "$USERN" 2>/dev/null || true
+          echo "$USERN:$PASSW" | chroot /mnt/target chpasswd
+          echo "root:$PASSW" | chroot /mnt/target chpasswd
+
+          cat > /mnt/target/boot/grub/grub.cfg <<G
+          set timeout=5
+          set default=0
+          menuentry "Octopus Linux ($HOSTN)" {
+              linux /boot/vmlinuz root=PARTUUID=$ROOT_PARTUUID rw rootwait init=/sbin/gunit quiet
+          }
+          menuentry "Octopus Linux (Safe Graphics)" {
+              linux /boot/vmlinuz root=PARTUUID=$ROOT_PARTUUID rw rootwait init=/sbin/gunit nomodeset
+          }
+          G
+
+          echo "Installing GRUB bootloader..."
+          if [ -d /sys/firmware/efi ]; then
+              grub-install --target=x86_64-efi --efi-directory=/mnt/target/boot/efi \
+                  --boot-directory=/mnt/target/boot --bootloader-id=Octopus --removable --no-nvram
+          else
+              grub-install --target=i386-pc --boot-directory=/mnt/target/boot "$DISK"
+          fi
+
+          sync
+          umount -R /mnt/target 2>/dev/null || true
+          echo "INSTALL_COMPLETE"
+          EOF
+          chmod +x octopus/overlay/usr/lib/octopus/do-install.sh
+
+          cat > octopus/overlay/etc/gunit/boot.sh <<'EOF'
+          #!/bin/sh
+          mount -o remount,rw / 2>/dev/null || true
+          mount -a 2>/dev/null || true
+          hostname "$(cat /etc/hostname 2>/dev/null || echo octopus)"
+          [ -x /sbin/udevd ] && /sbin/udevd --daemon && udevadm trigger --action=add && udevadm settle --timeout=5
+          ip link set lo up 2>/dev/null || true
+          command -v dhcpcd >/dev/null && dhcpcd -b -q 2>/dev/null || true
+          EOF
+
+          cat > octopus/overlay/etc/gunit/shutdown.sh <<'EOF'
+          #!/bin/sh
+          umount -a -r 2>/dev/null || true
+          EOF
+
+          cat > octopus/overlay/etc/gunit/session.sh <<'EOF'
+          #!/bin/sh
+          export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          export HOME=/root
+          if [ -x /usr/bin/Xorg ] && [ -x /usr/bin/octodesk ]; then
+              exec xinit /etc/gunit/xsession -- /usr/bin/Xorg :0 vt1 -nolisten tcp
+          fi
+          exec /bin/sh -l
+          EOF
+
+          cat > octopus/overlay/etc/gunit/xsession <<'EOF'
+          #!/bin/sh
+          exec /usr/bin/octodesk
+          EOF
+          chmod +x octopus/overlay/etc/gunit/*.sh octopus/overlay/etc/gunit/xsession
+
+          cat > octopus/overlay/usr/bin/gunitctl <<'EOF'
+          #!/bin/sh
+          case "${1:-help}" in
+              status)
+                  echo "Gunit PID 1: $(cat /proc/1/comm 2>/dev/null)"
+                  echo "Uptime: $(cut -d. -f1 /proc/uptime)s" ;;
+              reboot)   kill -TERM 1 ;;
+              poweroff) kill -USR2 1 ;;
+              halt)     kill -USR1 1 ;;
+              *) echo "Usage: gunitctl {status|reboot|poweroff|halt}" ;;
+          esac
+          EOF
+          chmod +x octopus/overlay/usr/bin/gunitctl
+
+          cat > octopus/overlay/usr/bin/octofetch <<'EOF'
+          #!/bin/sh
+          . /etc/os-release
+          echo "  OCTOPUS LINUX - $PRETTY_NAME"
+          echo "  Kernel: $(uname -r) ($(uname -m))"
+          echo "  Init:   $(cat /proc/1/comm 2>/dev/null)"
+          echo "  Shell:  octodesk + Xorg"
+          awk '/MemTotal/{printf "  Memory: %.0f MB\n",$2/1024}' /proc/meminfo
+          EOF
+          chmod +x octopus/overlay/usr/bin/octofetch
+
+          cat > octopus/overlay/etc/os-release <<EOF
+          NAME="Octopus Linux"
+          ID=octopus
+          VERSION="$OCTOPUS_VERSION ($OCTOPUS_CODENAME)"
+          VERSION_ID="0.5"
+          VERSION_CODENAME=kraken
+          PRETTY_NAME="Octopus Linux $OCTOPUS_VERSION"
+          ANSI_COLOR="0;36"
+          EOF
+          echo "octopus" > octopus/overlay/etc/hostname
+          echo "# http://example.com/octopus/repo" > octopus/overlay/etc/mfc/repos
+          echo "permit nopass root" > octopus/overlay/etc/doas.d/live.conf
+
+      - name: Write kernel fragment (desktop, real hardware, Live SquashFS)
+        run: |
+          cat > octopus/config/kernel.fragment <<'EOF'
+          CONFIG_BLK_DEV_INITRD=y
+          CONFIG_RD_GZIP=y
+          CONFIG_BLK_DEV_LOOP=y
+          CONFIG_SQUASHFS=y
+          CONFIG_SQUASHFS_XZ=y
+          CONFIG_SQUASHFS_ZLIB=y
+          CONFIG_OVERLAY_FS=y
+          CONFIG_ISO9660_FS=y
+          CONFIG_JOLIET=y
+          CONFIG_EXT4_FS=y
+          CONFIG_FAT_FS=y
+          CONFIG_VFAT_FS=y
+          CONFIG_NLS_CODEPAGE_437=y
+          CONFIG_NLS_ISO8859_1=y
+          CONFIG_NLS_UTF8=y
+          CONFIG_EFI=y
+          CONFIG_EFI_STUB=y
+          CONFIG_EFIVAR_FS=y
+          CONFIG_DEVTMPFS=y
+          CONFIG_DEVTMPFS_MOUNT=y
+          CONFIG_TMPFS=y
+          CONFIG_TMPFS_POSIX_ACL=y
+          CONFIG_UNIX=y
+          CONFIG_INET=y
+          CONFIG_VT=y
+          CONFIG_VT_CONSOLE=y
+          CONFIG_DRM=y
+          CONFIG_DRM_FBDEV_EMULATION=y
+          CONFIG_DRM_SIMPLEDRM=y
+          CONFIG_DRM_BOCHS=y
+          CONFIG_DRM_VIRTIO_GPU=y
+          CONFIG_DRM_VMWGFX=y
+          CONFIG_DRM_I915=m
+          CONFIG_DRM_AMDGPU=m
+          CONFIG_DRM_NOUVEAU=m
+          CONFIG_FB=y
+          CONFIG_FB_VESA=y
+          CONFIG_FB_EFI=y
+          CONFIG_FRAMEBUFFER_CONSOLE=y
+          CONFIG_VIRTIO=y
+          CONFIG_VIRTIO_PCI=y
+          CONFIG_VIRTIO_BLK=y
+          CONFIG_VIRTIO_SCSI=y
+          CONFIG_VIRTIO_NET=y
+          CONFIG_VIRTIO_INPUT=y
+          CONFIG_SCSI=y
+          CONFIG_BLK_DEV_SD=y
+          CONFIG_BLK_DEV_SR=y
+          CONFIG_ATA=y
+          CONFIG_ATA_PIIX=y
+          CONFIG_SATA_AHCI=y
+          CONFIG_BLK_DEV_NVME=y
+          CONFIG_USB_SUPPORT=y
+          CONFIG_USB=y
+          CONFIG_USB_XHCI_HCD=y
+          CONFIG_USB_EHCI_HCD=y
+          CONFIG_USB_STORAGE=y
+          CONFIG_USB_HID=y
+          CONFIG_HID=y
+          CONFIG_HID_GENERIC=y
+          CONFIG_I2C_HID_ACPI=m
+          CONFIG_E1000=y
+          CONFIG_E1000E=y
+          CONFIG_R8169=m
+          CONFIG_CFG80211=m
+          CONFIG_MAC80211=m
+          CONFIG_IWLWIFI=m
+          CONFIG_IWLMVM=m
+          CONFIG_SND=m
+          CONFIG_SND_HDA_INTEL=m
+          CONFIG_SND_HDA_CODEC_REALTEK=m
+          CONFIG_SND_HDA_CODEC_HDMI=m
+          EOF
+
+      - name: Write Buildroot post-build hook (compiles Gunit, OctoDesk, OctoSettings, OctoFiles, OctoInstall)
+        run: |
+          cat > octopus/config/post-build.sh <<'EOF'
+          #!/bin/sh
+          set -eu
+          TARGET="$1"
+          PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
+
+          CC=""
+          for c in "$HOST_DIR"/bin/*-linux-gnu-gcc; do
+              [ -x "$c" ] && CC="$c" && break
+          done
+          [ -n "$CC" ] || { echo "Cross GCC not found"; exit 1; }
+
+          PKG_CFG=""
+          for p in "$HOST_DIR"/bin/*-pkg-config "$HOST_DIR"/bin/pkg-config; do
+              [ -x "$p" ] && PKG_CFG="$p" && break
+          done
+          STAGING="${STAGING_DIR:-$HOST_DIR/x86_64-buildroot-linux-gnu/sysroot}"
+          export PKG_CONFIG_SYSROOT_DIR="$STAGING"
+          export PKG_CONFIG_LIBDIR="$STAGING/usr/lib/pkgconfig:$STAGING/usr/share/pkgconfig"
+
+          echo "Compiling Gunit..."
+          mkdir -p "$TARGET/sbin"
+          "$CC" -O2 -Wall -Wextra "$PROJECT/src/gunit.c" -o "$TARGET/sbin/gunit"
+          chmod 755 "$TARGET/sbin/gunit"
+          ln -sfn gunit "$TARGET/sbin/init"
+
+          XCFLAGS="$("$PKG_CFG" --cflags x11 xft)"
+          XLIBS="$("$PKG_CFG" --libs x11 xft)"
+
+          echo "Compiling OctoDesk & GUI apps..."
+          mkdir -p "$TARGET/usr/bin"
+          "$CC" -O2 -Wall -Wextra $XCFLAGS "$PROJECT/src/octodesk.c"     -o "$TARGET/usr/bin/octodesk"     $XLIBS -lm
+          "$CC" -O2 -Wall -Wextra $XCFLAGS "$PROJECT/src/octosettings.c" -o "$TARGET/usr/bin/octosettings" $XLIBS
+          "$CC" -O2 -Wall -Wextra $XCFLAGS "$PROJECT/src/octofiles.c"    -o "$TARGET/usr/bin/octofiles"    $XLIBS
+          "$CC" -O2 -Wall -Wextra $XCFLAGS "$PROJECT/src/octoinstall.c"  -o "$TARGET/usr/bin/octoinstall"  $XLIBS
+
+          rm -f "$TARGET/etc/os-release"
+          cp "$PROJECT/overlay/etc/os-release" "$TARGET/etc/os-release"
+          EOF
+          chmod +x octopus/config/post-build.sh
+
+      - name: Configure Buildroot
+        run: |
+          set -euxo pipefail
+          PROJECT="$GITHUB_WORKSPACE/octopus"
+          cd octopus/buildroot
+
+          cat > "$PROJECT/config/octopus_defconfig" <<EOF
+          BR2_x86_64=y
+          BR2_TOOLCHAIN_BUILDROOT=y
+          BR2_TOOLCHAIN_BUILDROOT_GLIBC=y
+          BR2_TOOLCHAIN_BUILDROOT_CXX=y
+          BR2_TARGET_GENERIC_HOSTNAME="octopus"
+          BR2_TARGET_GENERIC_ISSUE="Octopus Linux"
+          BR2_INIT_NONE=y
+          BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_EUDEV=y
+          BR2_SYSTEM_BIN_SH_BUSYBOX=y
+          BR2_PACKAGE_BUSYBOX=y
+          BR2_PACKAGE_BUSYBOX_SHOW_OTHERS=y
+          BR2_PACKAGE_BASH=y
+          BR2_PACKAGE_BINUTILS=y
+          BR2_PACKAGE_CA_CERTIFICATES=y
+          BR2_PACKAGE_CURL=y
+          BR2_PACKAGE_DHCPCD=y
+          BR2_PACKAGE_DOSFSTOOLS=y
+          BR2_PACKAGE_DOSFSTOOLS_MKFS_FAT=y
+          BR2_PACKAGE_E2FSPROGS=y
+          BR2_PACKAGE_HTOP=y
+          BR2_PACKAGE_IPROUTE2=y
+          BR2_PACKAGE_NANO=y
+          BR2_PACKAGE_OPENSSL=y
+          BR2_PACKAGE_PARTED=y
+          BR2_PACKAGE_PCIUTILS=y
+          BR2_PACKAGE_SHADOW=y
+          BR2_PACKAGE_SQUASHFS=y
+          BR2_PACKAGE_TAR=y
+          BR2_PACKAGE_USBUTILS=y
+          BR2_PACKAGE_UTIL_LINUX=y
+          BR2_PACKAGE_UTIL_LINUX_BLKID=y
+          BR2_PACKAGE_UTIL_LINUX_FDISK=y
+          BR2_PACKAGE_UTIL_LINUX_LSBLK=y
+          BR2_PACKAGE_UTIL_LINUX_MOUNT=y
+          BR2_PACKAGE_WGET=y
+          BR2_PACKAGE_DEJAVU=y
+          BR2_PACKAGE_FONTCONFIG=y
+          BR2_PACKAGE_LINKS=y
+          BR2_PACKAGE_LINKS_GRAPHICS=y
+          BR2_PACKAGE_XORG7=y
+          BR2_PACKAGE_XSERVER_XORG_SERVER=y
+          BR2_PACKAGE_XSERVER_XORG_SERVER_MODULAR=y
+          BR2_PACKAGE_XDRIVER_XF86_INPUT_LIBINPUT=y
+          BR2_PACKAGE_XDRIVER_XF86_VIDEO_FBDEV=y
+          BR2_PACKAGE_XDRIVER_XF86_VIDEO_VESA=y
+          BR2_PACKAGE_XAPP_XINIT=y
+          BR2_PACKAGE_XAPP_XRANDR=y
+          BR2_PACKAGE_XAPP_SETXKBMAP=y
+          BR2_PACKAGE_XLIB_LIBXFT=y
+          BR2_PACKAGE_XTERM=y
+          BR2_TARGET_GRUB2=y
+          BR2_TARGET_GRUB2_I386_PC=y
+          BR2_TARGET_GRUB2_X86_64_EFI=y
+          BR2_TARGET_GRUB2_INSTALL_TOOLS=y
+          BR2_ROOTFS_OVERLAY="$PROJECT/overlay"
+          BR2_ROOTFS_POST_BUILD_SCRIPT="$PROJECT/config/post-build.sh"
+          BR2_LINUX_KERNEL=y
+          BR2_LINUX_KERNEL_CUSTOM_VERSION=y
+          BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="6.12.21"
+          BR2_LINUX_KERNEL_USE_ARCH_DEFAULT_CONFIG=y
+          BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$PROJECT/config/kernel.fragment"
+          BR2_LINUX_KERNEL_BZIMAGE=y
+          BR2_LINUX_KERNEL_NEEDS_HOST_LIBELF=y
+          BR2_TARGET_ROOTFS_SQUASHFS=y
+          BR2_TARGET_ROOTFS_SQUASHFS4_XZ=y
+          # BR2_TARGET_ROOTFS_TAR is not set
+          EOF
+
+          make BR2_DEFCONFIG="$PROJECT/config/octopus_defconfig" defconfig
+          cp .config "$PROJECT/config/buildroot.config"
+
+          for sym in BR2_TOOLCHAIN_BUILDROOT_GLIBC BR2_PACKAGE_XORG7 \
+                     BR2_PACKAGE_XLIB_LIBXFT BR2_PACKAGE_XTERM \
+                     BR2_TARGET_GRUB2 BR2_TARGET_ROOTFS_SQUASHFS; do
+              grep -q "^${sym}=y" .config || { echo "Missing required option: $sym"; exit 1; }
+          done
+
+      - name: Compile toolchain (GCC + binutils + glibc)
+        run: |
+          set -eo pipefail
+          cd octopus/buildroot
+          make BR2_DL_DIR="$GITHUB_WORKSPACE/octopus/downloads" \
+               BR2_JLEVEL=${{ inputs.jobs }} toolchain 2>&1 | tee ../logs/toolchain.log
+
+      - name: Compile Linux kernel
+        run: |
+          set -eo pipefail
+          cd octopus/buildroot
+          make BR2_DL_DIR="$GITHUB_WORKSPACE/octopus/downloads" \
+               BR2_JLEVEL=${{ inputs.jobs }} linux 2>&1 | tee ../logs/kernel.log
+
+      - name: Compile Octopus rootfs (X11, OctoDesk, OctoInstall, MFC, GRUB)
+        run: |
+          set -eo pipefail
+          cd octopus/buildroot
+          make BR2_DL_DIR="$GITHUB_WORKSPACE/octopus/downloads" \
+               BR2_JLEVEL=${{ inputs.jobs }} 2>&1 | tee ../logs/rootfs.log
+
+      - name: Build Live initramfs, GRUB menu, and ISO
+        run: |
+          set -euxo pipefail
+          cd octopus
+          test -s buildroot/output/images/bzImage
+          test -s buildroot/output/images/rootfs.squashfs
+          test -x buildroot/output/target/sbin/gunit
+          test -x buildroot/output/target/usr/bin/octodesk
+          test -x buildroot/output/target/usr/bin/octoinstall
+
+          mkdir -p initramfs/{bin,sbin,proc,sys,dev,run,newroot}
+          cp /bin/busybox initramfs/bin/busybox
+          for cmd in sh mount umount mkdir sleep switch_root echo cat; do
+              ln -sf busybox "initramfs/bin/$cmd"
+          done
+
+          cat > initramfs/init <<'INIT'
+          #!/bin/sh
+          export PATH=/bin:/sbin
+          mount -t proc proc /proc
+          mount -t sysfs sysfs /sys
+          mount -t devtmpfs devtmpfs /dev
+          mount -t tmpfs tmpfs /run
+          mkdir -p /run/live/media /run/live/lower /run/live/upper /run/live/work /newroot
+
+          echo "Searching for Octopus Linux Live media..."
+          found=0
+          for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+              for d in /dev/sr0 /dev/sr1 /dev/sd[a-z] /dev/vd[a-z] /dev/nvme*n1; do
+                  [ -b "$d" ] || continue
+                  if mount -t iso9660 -o ro "$d" /run/live/media 2>/dev/null; then
+                      if [ -f /run/live/media/live/rootfs.squashfs ]; then
+                          found=1
+                          break
+                      fi
+                      umount /run/live/media
+                  fi
+              done
+              [ "$found" = 1 ] && break
+              sleep 1
+          done
+
+          if [ "$found" != 1 ]; then
+              echo "Live media not found! Dropping to shell."
+              exec /bin/sh
+          fi
+
+          mount -t squashfs -o loop,ro /run/live/media/live/rootfs.squashfs /run/live/lower
+          mount -t overlay overlay \
+              -o lowerdir=/run/live/lower,upperdir=/run/live/upper,workdir=/run/live/work /newroot
+
+          mkdir -p /newroot/proc /newroot/sys /newroot/dev /newroot/run
+          mount --move /proc /newroot/proc
+          mount --move /sys /newroot/sys
+          mount --move /dev /newroot/dev
+          mount --move /run /newroot/run
+          exec switch_root /newroot /sbin/gunit
+          INIT
+          chmod +x initramfs/init
+
+          (cd initramfs && find . | cpio -o -H newc 2>/dev/null | gzip -9) > iso/boot/initramfs.img
+          cp buildroot/output/images/bzImage iso/boot/vmlinuz
+          cp buildroot/output/images/rootfs.squashfs iso/live/rootfs.squashfs
+
+          cat > iso/boot/grub/grub.cfg <<'EOF'
+          set timeout=6
+          set default=0
+
+          menuentry "Octopus Linux 0.5 - Desktop (OctoDesk)" {
+              linux /boot/vmlinuz console=tty0 console=ttyS0,115200 quiet
+              initrd /boot/initramfs.img
+          }
+          menuentry "Octopus Linux 0.5 - Safe Graphics (nomodeset)" {
+              linux /boot/vmlinuz nomodeset console=tty0
+              initrd /boot/initramfs.img
+          }
+          menuentry "Octopus Linux 0.5 - Console Only" {
+              linux /boot/vmlinuz octo.console=1 console=tty0 console=ttyS0,115200
+              initrd /boot/initramfs.img
+          }
+          menuentry "Reboot" { reboot }
+          menuentry "Power Off" { halt }
+          EOF
+
+          grub-mkrescue -o "output/Octopus-Linux-${OCTOPUS_VERSION}-x86_64.iso" iso -volid OCTOPUS
+          (cd output && sha256sum *.iso > SHA256SUMS && ls -lh && cat SHA256SUMS)
+
+      - name: Test ISO boot in QEMU
+        if: ${{ inputs.test_iso }}
+        run: |
+          set -euo pipefail
+          cd octopus
+          ISO="output/Octopus-Linux-${OCTOPUS_VERSION}-x86_64.iso"
+          touch logs/qemu.log
+          qemu-system-x86_64 \
+            -accel tcg -cpu max -m 2048 -smp 2 \
+            -display none -serial file:logs/qemu.log \
+            -no-reboot -boot d -cdrom "$ISO" &
+          QPID=$!
+          trap 'kill "$QPID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 120); do
+              if grep -q "OCTOPUS_BOOT_OK" logs/qemu.log; then
+                  echo "QEMU boot verified: OCTOPUS_BOOT_OK"
+                  cat logs/qemu.log
+                  exit 0
+              fi
+              kill -0 "$QPID" 2>/dev/null || break
+              sleep 2
+          done
+          cat logs/qemu.log
+          exit 1
+
+      - name: Publish GitHub Release
+        if: ${{ success() && inputs.publish_release }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.OCTOPUS_VERSION }}-build${{ github.run_number }}
+          name: Octopus Linux ${{ env.OCTOPUS_VERSION }} (build ${{ github.run_number }})
+          prerelease: true
+          files: |
+            octopus/output/*.iso
+            octopus/output/SHA256SUMS
+
+      - name: Upload ISO artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Octopus-Linux-x86_64
+          path: |
+            octopus/output/*.iso
+            octopus/output/SHA256SUMS
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 0
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Octopus-Build-Logs
+          path: octopus/logs/
+          if-no-files-found: warn
+          retention-days: 14
