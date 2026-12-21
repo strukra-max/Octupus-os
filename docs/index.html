@@ -1,308 +1,966 @@
 <!DOCTYPE html>
-<html lang="uk">
+<html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Octopus Linux — незалежний дистрибутив</title>
-<meta name="description" content="Octopus Linux: незалежний дистрибутив на ядрі Linux, glibc і власній init-системі Gunit.">
-<style>
-:root{
-  --bg:#050b18; --bg2:#0a1630; --card:rgba(255,255,255,.05);
-  --line:rgba(120,200,255,.18); --text:#e8f1ff; --muted:#8fa6c7;
-  --a:#27d3ff; --b:#7a5cff; --warn:#ffb84d; --ok:#3ddc97;
-}
-*{box-sizing:border-box;margin:0;padding:0}
-html{scroll-behavior:smooth}
-body{
-  font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
-  background:radial-gradient(1200px 700px at 70% -10%,#12307a55,transparent),
-             radial-gradient(900px 600px at 0% 30%,#3b1d7a40,transparent),
-             var(--bg);
-  color:var(--text);line-height:1.6;min-height:100vh;
-}
-a{color:var(--a);text-decoration:none}
-.wrap{max-width:1080px;margin:0 auto;padding:0 22px}
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Octopus Linux — Independent Desktop Operating System</title>
+  <meta name="description" content="Octopus Linux is an independent x86_64 desktop operating system built from source with glibc, gunit init, OctoDesk, OctoInstall, and the mfc package manager." />
+  <style>
+    :root {
+      --bg: #050a14;
+      --bg-card: rgba(11, 20, 38, 0.8);
+      --border: rgba(39, 211, 255, 0.18);
+      --border-strong: rgba(39, 211, 255, 0.45);
+      --text: #e6f1ff;
+      --muted: #8ea4c8;
+      --cyan: #27d3ff;
+      --violet: #7a5cff;
+      --emerald: #10b981;
+      --amber: #f59e0b;
+      --shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+      --radius: 16px;
+    }
 
-/* nav */
-nav{position:sticky;top:0;z-index:10;backdrop-filter:blur(14px);
-  background:rgba(5,11,24,.7);border-bottom:1px solid var(--line)}
-nav .wrap{display:flex;align-items:center;justify-content:space-between;height:64px}
-.logo{font-weight:800;font-size:1.2rem;letter-spacing:.3px;color:var(--text)}
-.logo span{color:var(--a)}
-nav ul{display:flex;gap:26px;list-style:none}
-nav ul a{color:var(--muted);font-size:.95rem;transition:.2s}
-nav ul a:hover{color:var(--text)}
-@media(max-width:700px){nav ul{display:none}}
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
 
-/* hero */
-.hero{padding:90px 0 60px;text-align:center;position:relative}
-.octo{font-size:92px;display:inline-block;animation:float 5s ease-in-out infinite;
-  filter:drop-shadow(0 10px 40px #27d3ff88)}
-@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-14px)}}
-.badge{display:inline-block;margin:18px 0 10px;padding:5px 14px;border-radius:99px;
-  border:1px solid var(--warn);color:var(--warn);font-size:.82rem;font-weight:600;
-  background:rgba(255,184,77,.08)}
-h1{font-size:clamp(2.4rem,6vw,4.2rem);line-height:1.1;font-weight:800;
-  background:linear-gradient(90deg,#fff,var(--a),var(--b));
-  -webkit-background-clip:text;background-clip:text;color:transparent}
-.hero p.lead{max-width:640px;margin:20px auto 0;color:var(--muted);font-size:1.15rem}
-.cta{margin-top:34px;display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
-.btn{display:inline-flex;align-items:center;gap:10px;padding:14px 28px;border-radius:14px;
-  font-weight:700;font-size:1rem;border:1px solid var(--line);color:var(--text);
-  background:var(--card);transition:.25s;cursor:pointer}
-.btn:hover{transform:translateY(-2px);border-color:var(--a)}
-.btn.primary{background:linear-gradient(135deg,var(--a),var(--b));border:0;color:#04101f;
-  box-shadow:0 10px 40px #27d3ff44}
-.btn.primary:hover{box-shadow:0 14px 50px #7a5cff66}
-.btn.disabled{opacity:.5;pointer-events:none}
+    html {
+      scroll-behavior: smooth;
+    }
 
-/* sections */
-section{padding:70px 0}
-h2{font-size:2rem;margin-bottom:10px}
-.sub{color:var(--muted);margin-bottom:34px}
-.grid{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
-.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:24px;
-  transition:.25s}
-.card:hover{transform:translateY(-4px);border-color:var(--a)}
-.card .ic{font-size:30px;margin-bottom:10px}
-.card h3{font-size:1.1rem;margin-bottom:6px}
-.card p{color:var(--muted);font-size:.95rem}
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Ubuntu, sans-serif;
+      background: radial-gradient(circle at 20% 10%, #0b1d3a 0%, var(--bg) 50%, #03060d 100%);
+      color: var(--text);
+      line-height: 1.6;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
 
-/* download */
-.dl{background:linear-gradient(160deg,rgba(39,211,255,.10),rgba(122,92,255,.10));
-  border:1px solid var(--line);border-radius:24px;padding:34px}
-.dl-row{display:flex;flex-wrap:wrap;gap:30px;align-items:center;justify-content:space-between}
-.meta{display:grid;grid-template-columns:auto 1fr;gap:6px 18px;font-size:.95rem}
-.meta dt{color:var(--muted)}
-.meta dd{word-break:break-all}
-code,pre{font-family:ui-monospace,Consolas,monospace}
-pre{background:#030812;border:1px solid var(--line);border-radius:12px;padding:14px 16px;
-  overflow:auto;font-size:.88rem;margin:10px 0}
-.warn{border:1px solid var(--warn);background:rgba(255,184,77,.07);border-radius:14px;
-  padding:16px 18px;margin-top:22px;color:#ffe2b3;font-size:.95rem}
+    #ocean-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 0;
+      pointer-events: none;
+    }
 
-/* steps */
-.steps{counter-reset:s;display:grid;gap:16px}
-.step{position:relative;padding:20px 20px 20px 70px;background:var(--card);
-  border:1px solid var(--line);border-radius:16px}
-.step:before{counter-increment:s;content:counter(s);position:absolute;left:20px;top:18px;
-  width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-weight:800;
-  background:linear-gradient(135deg,var(--a),var(--b));color:#04101f}
+    .container {
+      position: relative;
+      z-index: 1;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
 
-/* roadmap */
-.road{display:grid;gap:12px}
-.rm{display:flex;gap:14px;align-items:center;padding:14px 18px;background:var(--card);
-  border:1px solid var(--line);border-radius:14px}
-.tag{font-size:.75rem;font-weight:700;padding:3px 10px;border-radius:99px;white-space:nowrap}
-.t-ok{background:rgba(61,220,151,.15);color:var(--ok)}
-.t-wip{background:rgba(39,211,255,.15);color:var(--a)}
-.t-plan{background:rgba(143,166,199,.15);color:var(--muted)}
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: blur(14px);
+      background: rgba(5, 10, 20, 0.78);
+      border-bottom: 1px solid var(--border);
+    }
 
-details{background:var(--card);border:1px solid var(--line);border-radius:14px;
-  padding:16px 20px;margin-bottom:12px}
-summary{cursor:pointer;font-weight:600}
-details p{color:var(--muted);margin-top:10px}
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 68px;
+      gap: 16px;
+    }
 
-footer{border-top:1px solid var(--line);padding:34px 0;color:var(--muted);
-  font-size:.9rem;text-align:center}
-canvas#bubbles{position:fixed;inset:0;z-index:-1;pointer-events:none}
-</style>
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+      color: var(--text);
+      font-weight: 700;
+      font-size: 1.15rem;
+    }
+
+    .brand-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--cyan), var(--violet));
+      display: grid;
+      place-items: center;
+      font-size: 1.2rem;
+      box-shadow: 0 0 20px rgba(39, 211, 255, 0.35);
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      flex-wrap: wrap;
+    }
+
+    .nav-links a {
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 0.95rem;
+      font-weight: 500;
+      transition: color 0.2s;
+    }
+
+    .nav-links a:hover {
+      color: var(--cyan);
+    }
+
+    .hero {
+      padding: 64px 0 48px;
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 36px;
+      align-items: center;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(39, 211, 255, 0.1);
+      border: 1px solid var(--border-strong);
+      color: var(--cyan);
+      font-size: 0.85rem;
+      font-weight: 600;
+      margin-bottom: 18px;
+    }
+
+    h1 {
+      font-size: clamp(2.2rem, 4.5vw, 3.4rem);
+      line-height: 1.12;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin-bottom: 18px;
+    }
+
+    .gradient-text {
+      background: linear-gradient(90deg, var(--cyan), #8be9ff 45%, var(--violet));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .hero-desc {
+      color: var(--muted);
+      font-size: 1.08rem;
+      margin-bottom: 28px;
+      max-width: 580px;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 13px 22px;
+      border-radius: 12px;
+      font-weight: 600;
+      font-size: 0.96rem;
+      text-decoration: none;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: transform 0.18s, box-shadow 0.18s, border-color 0.18s, background 0.18s;
+    }
+
+    .btn:hover {
+      transform: translateY(-2px);
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--cyan), var(--violet));
+      color: #040914;
+      font-weight: 700;
+      box-shadow: 0 10px 28px rgba(39, 211, 255, 0.28);
+    }
+
+    .btn-primary.disabled {
+      opacity: 0.65;
+      pointer-events: none;
+    }
+
+    .btn-secondary {
+      background: rgba(255, 255, 255, 0.04);
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+
+    .btn-secondary:hover {
+      background: rgba(39, 211, 255, 0.1);
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 26px;
+      backdrop-filter: blur(14px);
+      box-shadow: var(--shadow);
+    }
+
+    .download-card {
+      border-color: var(--border-strong);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .download-card::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 3px;
+      background: linear-gradient(90deg, var(--cyan), var(--violet));
+    }
+
+    .dl-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+      gap: 10px;
+    }
+
+    .dl-title {
+      font-size: 1.15rem;
+      font-weight: 700;
+    }
+
+    .status-dot {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.82rem;
+      color: var(--cyan);
+      background: rgba(39, 211, 255, 0.1);
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+
+    .dl-meta {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+      margin: 18px 0 22px;
+    }
+
+    .meta-box {
+      background: rgba(4, 9, 20, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+
+    .meta-label {
+      font-size: 0.75rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+    }
+
+    .meta-value {
+      font-size: 0.96rem;
+      font-weight: 600;
+      margin-top: 2px;
+      word-break: break-word;
+    }
+
+    .dl-buttons {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .dl-note {
+      margin-top: 12px;
+      font-size: 0.84rem;
+      color: var(--muted);
+    }
+
+    .dl-note a {
+      color: var(--cyan);
+      text-decoration: none;
+    }
+
+    .dl-note a:hover {
+      text-decoration: underline;
+    }
+
+    .notice-box {
+      margin-top: 16px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: rgba(245, 158, 11, 0.08);
+      border: 1px solid rgba(245, 158, 11, 0.3);
+      color: #fde68a;
+      font-size: 0.84rem;
+    }
+
+    section {
+      padding: 46px 0;
+    }
+
+    .section-head {
+      margin-bottom: 28px;
+    }
+
+    .section-head h2 {
+      font-size: 1.85rem;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+
+    .section-head p {
+      color: var(--muted);
+      max-width: 680px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 20px;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 20px;
+    }
+
+    .feature-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 10px;
+      background: rgba(39, 211, 255, 0.12);
+      border: 1px solid var(--border);
+      display: grid;
+      place-items: center;
+      font-size: 1.25rem;
+      margin-bottom: 14px;
+    }
+
+    .step-badge {
+      display: inline-block;
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--cyan);
+      background: rgba(39, 211, 255, 0.12);
+      border: 1px solid var(--border);
+      padding: 3px 10px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+
+    .card h3 {
+      font-size: 1.12rem;
+      margin-bottom: 8px;
+    }
+
+    .card p {
+      color: var(--muted);
+      font-size: 0.94rem;
+    }
+
+    pre {
+      background: #030711;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.84rem;
+      color: #b7e8ff;
+      margin-top: 12px;
+    }
+
+    .card ul {
+      list-style: none;
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    .card ul li::before {
+      content: "• ";
+      color: var(--cyan);
+      font-weight: bold;
+    }
+
+    .tag {
+      display: inline-block;
+      font-size: 0.76rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.7px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+
+    .tag-now {
+      background: rgba(39, 211, 255, 0.14);
+      color: var(--cyan);
+      border: 1px solid rgba(39, 211, 255, 0.35);
+    }
+
+    .tag-next {
+      background: rgba(122, 92, 255, 0.16);
+      color: #c4b5fd;
+      border: 1px solid rgba(122, 92, 255, 0.35);
+    }
+
+    .tag-future {
+      background: rgba(16, 185, 129, 0.14);
+      color: #6ee7b7;
+      border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+
+    .faq-list {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    details {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 20px;
+    }
+
+    summary {
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 1rem;
+      list-style: none;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+
+    summary::after {
+      content: "+";
+      color: var(--cyan);
+      font-size: 1.25rem;
+      font-weight: 400;
+    }
+
+    details[open] summary::after {
+      content: "−";
+    }
+
+    details p {
+      margin-top: 12px;
+      color: var(--muted);
+      font-size: 0.94rem;
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 28px 0 42px;
+      margin-top: 32px;
+      color: var(--muted);
+      font-size: 0.9rem;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 14px;
+    }
+
+    footer a {
+      color: var(--cyan);
+      text-decoration: none;
+    }
+
+    @media (max-width: 920px) {
+      .hero, .grid-3, .grid-2 {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 600px) {
+      .nav-links {
+        display: none;
+      }
+      .dl-meta {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
 </head>
 <body>
-<canvas id="bubbles"></canvas>
+  <canvas id="ocean-canvas"></canvas>
 
-<nav>
-  <div class="wrap">
-    <a class="logo" href="#">🐙 Octopus<span>Linux</span></a>
-    <ul>
-      <li><a href="#download">Завантаження</a></li>
-      <li><a href="#features">Можливості</a></li>
-      <li><a href="#install">Встановлення</a></li>
-      <li><a href="#roadmap">Дорожня карта</a></li>
-      <li><a href="#faq">FAQ</a></li>
-      <li><a id="gh-link" href="#">GitHub</a></li>
-    </ul>
-  </div>
-</nav>
-
-<header class="hero">
-  <div class="wrap">
-    <div class="octo">🐙</div><br>
-    <span class="badge">ALPHA · для тестування</span>
-    <h1>Octopus Linux</h1>
-    <p class="lead">Незалежний дистрибутив на ядрі Linux із бібліотекою glibc
-      та власною init-системою <b>Gunit</b>. Збирається з вихідних кодів.</p>
-    <div class="cta">
-      <a class="btn primary" id="hero-dl" href="#download">⬇ Завантажити ISO</a>
-      <a class="btn" href="#install">Як встановити</a>
+  <header>
+    <div class="container nav">
+      <a href="#" class="brand">
+        <span class="brand-icon">🐙</span>
+        <span>Octopus Linux</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#install">Install on PC</a>
+        <a href="#requirements">Requirements</a>
+        <a href="#roadmap">Roadmap</a>
+        <a href="#faq">FAQ</a>
+        <a id="nav-repo-link" href="https://github.com/strukra-max" target="_blank" rel="noopener">GitHub</a>
+      </nav>
     </div>
-  </div>
-</header>
+  </header>
 
-<section id="download">
-  <div class="wrap">
-    <h2>Завантаження</h2>
-    <p class="sub">Остання збірка автоматично береться з GitHub Releases.</p>
-    <div class="dl">
-      <div class="dl-row">
-        <dl class="meta">
-          <dt>Версія</dt><dd id="v-name">завантаження…</dd>
-          <dt>Дата</dt><dd id="v-date">—</dd>
-          <dt>Розмір</dt><dd id="v-size">—</dd>
-          <dt>Архітектура</dt><dd>x86_64</dd>
-          <dt>SHA-256</dt><dd id="v-sha">див. SHA256SUMS у релізі</dd>
-        </dl>
-        <div>
-          <a class="btn primary" id="dl-btn" href="#">⬇ Завантажити ISO</a>
+  <main class="container">
+    <section class="hero">
+      <div>
+        <div class="pill">64-bit Desktop OS • UEFI &amp; BIOS • glibc • Linux 6.12</div>
+        <h1>An independent desktop OS <span class="gradient-text">built for your PC.</span></h1>
+        <p class="hero-desc">
+          Octopus Linux is an original x86_64 Linux distribution compiled from source—not a Debian, Ubuntu, or Fedora respin. It ships with the <strong>gunit</strong> init system, the <strong>OctoDesk</strong> desktop shell, a graphical PC installer, and the <strong>mfc</strong> package manager.
+        </p>
+        <div class="hero-actions">
+          <a href="#download-box" class="btn btn-primary">Download Octopus Linux</a>
+          <a href="#install" class="btn btn-secondary">Installation Guide</a>
         </div>
       </div>
-      <div class="warn">
-        ⚠ <b>Alpha-версія.</b> Поки що це консольна система без графічної оболонки,
-        без інсталятора на диск і без Secure Boot. Запускайте у віртуальній машині
-        або з USB на запасному комп'ютері. Не встановлюйте на машину з важливими даними.
+
+      <div class="card download-card" id="download-box">
+        <div class="dl-header">
+          <div class="dl-title">Octopus Linux ISO</div>
+          <span class="status-dot" id="release-status">Checking release...</span>
+        </div>
+
+        <div class="dl-meta">
+          <div class="meta-box">
+            <div class="meta-label">Version</div>
+            <div class="meta-value" id="meta-version">—</div>
+          </div>
+          <div class="meta-box">
+            <div class="meta-label">Target PCs</div>
+            <div class="meta-value">64-bit x86_64 (UEFI &amp; BIOS)</div>
+          </div>
+          <div class="meta-box">
+            <div class="meta-label">ISO Size</div>
+            <div class="meta-value" id="meta-size">—</div>
+          </div>
+          <div class="meta-box">
+            <div class="meta-label">Release Date</div>
+            <div class="meta-value" id="meta-date">—</div>
+          </div>
+        </div>
+
+        <div class="dl-buttons">
+          <a id="iso-download-btn" href="#" class="btn btn-primary disabled">Loading latest build...</a>
+          <a id="sha-download-btn" href="#" class="btn btn-secondary" style="display:none;">Download SHA256SUMS</a>
+        </div>
+
+        <div class="notice-box">
+          <strong>Early Release Notice (0.5-alpha):</strong> Always back up important files before installing. OctoInstall currently performs a clean installation on the selected drive (dual-boot resizing is planned for Beta).
+        </div>
+
+        <p class="dl-note" id="dl-note">
+          Fetching release metadata from GitHub Releases...
+        </p>
       </div>
-    </div>
-  </div>
-</section>
+    </section>
 
-<section id="features">
-  <div class="wrap">
-    <h2>Що це</h2>
-    <p class="sub">Тільки те, що є в збірці зараз.</p>
-    <div class="grid">
-      <div class="card"><div class="ic">🧠</div><h3>Ядро Linux 6.12</h3>
-        <p>Збирається з вихідних кодів, а не береться з іншого дистрибутива.</p></div>
-      <div class="card"><div class="ic">⚙️</div><h3>Gunit</h3>
-        <p>Власна init-система (PID 1) замість systemd, написана на C.</p></div>
-      <div class="card"><div class="ic">📚</div><h3>GNU libc</h3>
-        <p>Сумісність із більшістю Linux-програм. Toolchain з GCC збирається разом із системою.</p></div>
-      <div class="card"><div class="ic">🔧</div><h3>Власна збірка</h3>
-        <p>Увесь образ створює GitHub Actions. Конфігурація відкрита, збірку можна повторити.</p></div>
-      <div class="card"><div class="ic">💾</div><h3>Малий розмір</h3>
-        <p>Образ важить десятки мегабайт і працює повністю з пам'яті.</p></div>
-      <div class="card"><div class="ic">🔓</div><h3>Відкритий код</h3>
-        <p>Усе в репозиторії. Можна переглянути, виправити й запропонувати зміни.</p></div>
-    </div>
-  </div>
-</section>
+    <section id="features">
+      <div class="section-head">
+        <h2>Built Independently from Scratch</h2>
+        <p>Designed to give desktop and laptop users a clean, fast system where every core component is under our control.</p>
+      </div>
 
-<section id="install">
-  <div class="wrap">
-    <h2>Як спробувати</h2>
-    <p class="sub">Найбезпечніше спочатку запустити у віртуальній машині.</p>
-    <div class="steps">
-      <div class="step"><b>Завантаж ISO</b> і, за бажанням, перевір контрольну суму:
-<pre>sha256sum -c SHA256SUMS</pre>
-Windows: <code>certutil -hashfile Octopus-Linux-*.iso SHA256</code></div>
-      <div class="step"><b>Віртуальна машина.</b> VirtualBox або VMware: тип «Linux, Other 64-bit»,
-        2 ГБ RAM, підключи ISO як CD/DVD. Для QEMU:
-<pre>qemu-system-x86_64 -m 2048 -cdrom Octopus-Linux-*.iso</pre></div>
-      <div class="step"><b>USB-флешка</b> (тільки для запасного ПК). Запиши ISO через
-        <a href="https://rufus.ie" target="_blank" rel="noopener">Rufus</a> у режимі DD або через
-        <a href="https://etcher.balena.io" target="_blank" rel="noopener">balenaEtcher</a>.
-        Всі дані на флешці буде стерто.</div>
-      <div class="step"><b>Завантажся</b> з носія й обери пункт «Octopus Linux — Kraken».
-        Перевірити систему можна командами <code>octofetch</code> і <code>gunitctl status</code>.</div>
-    </div>
-  </div>
-</section>
+      <div class="grid-3">
+        <div class="card">
+          <div class="feature-icon">🖥️</div>
+          <h3>OctoDesk Desktop</h3>
+          <p>Custom X11 desktop with a top status bar, configurable dock with hover zoom and auto-hide, Magic Lamp minimize animation, OctoFiles manager, and OctoSettings.</p>
+        </div>
 
-<section id="roadmap">
-  <div class="wrap">
-    <h2>Дорожня карта</h2>
-    <p class="sub">Чесний стан проєкту.</p>
-    <div class="road">
-      <div class="rm"><span class="tag t-wip">В РОБОТІ</span>Базовий образ: ядро, glibc, Gunit, GRUB</div>
-      <div class="rm"><span class="tag t-plan">ПЛАН</span>Графічний сервер, власна оболонка OctoDesk, док-панель</div>
-      <div class="rm"><span class="tag t-plan">ПЛАН</span>Розширене ядро й firmware для реального заліза (Wi-Fi, звук, GPU)</div>
-      <div class="rm"><span class="tag t-plan">ПЛАН</span>Графічний інсталятор OctoInstall (UEFI + BIOS)</div>
-      <div class="rm"><span class="tag t-plan">ПЛАН</span>Менеджер пакетів MFC і формат .fgcv, підписи пакетів</div>
-      <div class="rm"><span class="tag t-plan">ПЛАН</span>Браузер та базові програми</div>
-      <div class="rm"><span class="tag t-plan">ПЛАН</span>Репозиторій пакетів і оновлення</div>
-    </div>
-  </div>
-</section>
+        <div class="card">
+          <div class="feature-icon">💿</div>
+          <h3>OctoInstall Graphical Installer</h3>
+          <p>Step-by-step GUI installer for physical PCs and laptops. Automatically detects UEFI or legacy BIOS, partitions your SSD/HDD, creates your user account, and installs GRUB2.</p>
+        </div>
 
-<section id="faq">
-  <div class="wrap">
-    <h2>Питання</h2><br>
-    <details><summary>Octopus Linux — це копія Fedora чи Ubuntu?</summary>
-      <p>Ні. Система збирається інструментом Buildroot з вихідних кодів, init-система Gunit написана з нуля. Ubuntu використовується лише на сервері GitHub як машина для компіляції.</p></details>
-    <details><summary>Чи можна встановити на диск?</summary>
-      <p>Ще ні. Інсталятор у розробці. Зараз образ працює як Live-система.</p></details>
-    <details><summary>Чи є KDE Plasma чи Firefox?</summary>
-      <p>Поки що ні. Це у плані, але швидко не буде: сучасні браузери й Plasma збираються годинами й потребують сотні бібліотек.</p></details>
-    <details><summary>Чи працює Secure Boot?</summary>
-      <p>Ні. Вимкни Secure Boot у BIOS/UEFI або використовуй віртуальну машину.</p></details>
-    <details><summary>Де повідомити про помилку?</summary>
-      <p>На вкладці Issues у репозиторії GitHub. Додай модель ПК або гіпервізор і що ти бачиш на екрані.</p></details>
-  </div>
-</section>
+        <div class="card">
+          <div class="feature-icon">⚙️</div>
+          <h3>gunit Init System</h3>
+          <p>Fast, transparent PID 1 written in C instead of systemd. Initializes hardware via eudev, mounts filesystems cleanly, launches your desktop session, and manages power/reboot.</p>
+        </div>
 
-<footer>
-  <div class="wrap">
-    🐙 Octopus Linux · Alpha · <a id="gh-link2" href="#">Вихідний код</a><br>
-    Linux® — торговельна марка Лінуса Торвальдса. Проєкт не пов'язаний з іншими дистрибутивами.
-  </div>
-</footer>
+        <div class="card">
+          <div class="feature-icon">📦</div>
+          <h3>mfc Package Manager</h3>
+          <p>Native <code>.fgcv</code> package format with SHA-256 verification, a built-in <code>deb2fgcv</code> converter for Debian packages, plus familiar <code>dnf</code> / <code>rpm</code> command wrappers.</p>
+        </div>
 
-<script>
-/* Визначаємо репозиторій автоматично з адреси GitHub Pages.
-   Якщо відкриваєш локально — вкажи вручну. */
-let OWNER = "YOUR_USER", REPO = "Octopus-Linux";
-if (location.hostname.endsWith(".github.io")) {
-  OWNER = location.hostname.split(".")[0];
-  REPO  = location.pathname.split("/")[1] || REPO;
-}
-const repoUrl = `https://github.com/${OWNER}/${REPO}`;
-for (const id of ["gh-link","gh-link2"]) document.getElementById(id).href = repoUrl;
+        <div class="card">
+          <div class="feature-icon">🧬</div>
+          <h3>glibc + Linux 6.12 Kernel</h3>
+          <p>Built with the standard GNU C Library for wide application compatibility and Linux kernel 6.12 supporting NVMe, SATA/AHCI, USB keyboards/mice, Intel/AMD/NVIDIA graphics, and audio.</p>
+        </div>
 
-const fmt = b => b > 1e9 ? (b/1e9).toFixed(2)+" ГБ" : (b/1e6).toFixed(1)+" МБ";
+        <div class="card">
+          <div class="feature-icon">🔓</div>
+          <h3>Open &amp; Verifiable</h3>
+          <p>Every ISO is compiled transparently from source code in the cloud with published SHA-256 checksums so you can verify your download before writing it to USB.</p>
+        </div>
+      </div>
+    </section>
 
-(async () => {
-  const btn = document.getElementById("dl-btn");
-  const hero = document.getElementById("hero-dl");
-  try {
-    const list = await (await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/releases?per_page=1`)).json();
-    const rel = list[0];
-    if (!rel) throw new Error("no release");
-    const iso = rel.assets.find(a => a.name.endsWith(".iso"));
-    const sums = rel.assets.find(a => a.name === "SHA256SUMS");
-    if (!iso) throw new Error("no iso");
-    document.getElementById("v-name").textContent = rel.name || rel.tag_name;
-    document.getElementById("v-date").textContent =
-      new Date(rel.published_at).toLocaleDateString("uk-UA");
-    document.getElementById("v-size").textContent = fmt(iso.size);
-    btn.href = hero.href = iso.browser_download_url;
-    if (sums) {
-      const t = await (await fetch(sums.browser_download_url)).text();
-      document.getElementById("v-sha").textContent = t.trim().split(/\s+/)[0];
-    }
-  } catch (e) {
-    document.getElementById("v-name").textContent = "Перший реліз ще не опубліковано";
-    btn.textContent = "Збірки ще немає";
-    btn.classList.add("disabled");
-  }
-})();
+    <section id="install">
+      <div class="section-head">
+        <h2>How to Install Octopus Linux on Your PC</h2>
+        <p>You can try Octopus Linux live from a USB flash drive before installing it permanently to your SSD or hard drive.</p>
+      </div>
 
-/* бульбашки на фоні */
-const c = document.getElementById("bubbles"), x = c.getContext("2d");
-let W, H, bubbles = [];
-function resize(){ W = c.width = innerWidth; H = c.height = innerHeight; }
-addEventListener("resize", resize); resize();
-for (let i = 0; i < 40; i++) bubbles.push({
-  x: Math.random()*W, y: Math.random()*H,
-  r: 2 + Math.random()*6, s: .2 + Math.random()*.6
-});
-(function loop(){
-  x.clearRect(0,0,W,H);
-  for (const b of bubbles){
-    b.y -= b.s; if (b.y < -10){ b.y = H+10; b.x = Math.random()*W; }
-    x.beginPath(); x.arc(b.x,b.y,b.r,0,7);
-    x.strokeStyle = "rgba(120,210,255,.25)"; x.stroke();
-  }
-  requestAnimationFrame(loop);
-})();
-</script>
+      <div class="grid-3">
+        <div class="card">
+          <span class="step-badge">Step 1</span>
+          <h3>Create a Bootable USB Drive</h3>
+          <p>Download the ISO above and flash it onto a 4 GB+ USB stick.</p>
+          <ul>
+            <li><strong>Windows:</strong> Use <strong>Rufus</strong> (DD Image mode) or <strong>BalenaEtcher</strong>.</li>
+            <li><strong>Linux / macOS:</strong> Use BalenaEtcher or <code>dd</code>:</li>
+          </ul>
+          <pre>sudo dd if=Octopus-Linux-*.iso of=/dev/sdX bs=4M status=progress oflag=sync</pre>
+        </div>
+
+        <div class="card">
+          <span class="step-badge">Step 2</span>
+          <h3>Boot Your PC from USB</h3>
+          <p>Plug in the USB drive and restart your computer. Open your Boot Menu during startup:</p>
+          <ul>
+            <li><strong>Dell / Lenovo / Acer:</strong> <code>F12</code></li>
+            <li><strong>HP:</strong> <code>F9</code> or <code>Esc</code></li>
+            <li><strong>ASUS:</strong> <code>F8</code> or <code>Esc</code></li>
+            <li><strong>MSI / Gigabyte:</strong> <code>F11</code> or <code>F12</code></li>
+          </ul>
+          <p style="margin-top: 10px;">Select your USB drive (UEFI or Legacy) to boot straight into the OctoDesk Live Desktop.</p>
+        </div>
+
+        <div class="card">
+          <span class="step-badge">Step 3</span>
+          <h3>Run OctoInstall</h3>
+          <p>Once OctoDesk loads, click the <strong>Install</strong> icon on the dock.</p>
+          <ul>
+            <li>Choose your language (English / Ukrainian).</li>
+            <li>Select the target SSD/HDD and confirm the drive name.</li>
+            <li>Enter your PC hostname, username, and password.</li>
+            <li>Click <strong>Install</strong>, wait for completion, remove the USB drive, and reboot.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="requirements">
+      <div class="section-head">
+        <h2>System Requirements</h2>
+        <p>Lightweight enough for older laptops and fast on modern desktops.</p>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>Minimum Hardware</h3>
+          <ul>
+            <li>64-bit x86_64 processor (Intel or AMD)</li>
+            <li>2 GB RAM</li>
+            <li>15 GB free storage (SSD or HDD)</li>
+            <li>UEFI or Legacy BIOS firmware (disable Secure Boot if prompted)</li>
+            <li>4 GB USB flash drive for installation</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <h3>Recommended Hardware</h3>
+          <ul>
+            <li>Dual-core or quad-core x86_64 CPU</li>
+            <li>4 GB+ RAM</li>
+            <li>32 GB+ NVMe or SATA SSD</li>
+            <li>1280×720 or higher display</li>
+            <li>Ethernet or supported Wi-Fi adapter</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="roadmap">
+      <div class="section-head">
+        <h2>Release Roadmap</h2>
+        <p>Octopus Linux is actively evolving toward a complete everyday desktop release.</p>
+      </div>
+
+      <div class="grid-3">
+        <div class="card">
+          <span class="tag tag-now">Current • 0.5-alpha "Kraken"</span>
+          <h3>Core OS &amp; Installer</h3>
+          <ul>
+            <li>Independent x86_64 glibc + Linux 6.12 base</li>
+            <li>gunit PID 1 init system</li>
+            <li>OctoDesk, OctoSettings, OctoFiles</li>
+            <li>OctoInstall GUI (UEFI GPT &amp; BIOS MBR)</li>
+            <li>mfc package manager &amp; deb2fgcv</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <span class="tag tag-next">Next • Beta</span>
+          <h3>Broad Hardware &amp; Dual-Boot</h3>
+          <ul>
+            <li>Full <code>linux-firmware</code> pack for Wi-Fi, Bluetooth &amp; GPUs</li>
+            <li>Safe dual-boot partitioning alongside Windows</li>
+            <li>Kernel choice during installation</li>
+            <li>Signed online mfc software repositories</li>
+            <li>Standard non-root Live user session</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <span class="tag tag-future">1.0 Stable</span>
+          <h3>Everyday Desktop Release</h3>
+          <ul>
+            <li>Modern graphical browser, audio (PipeWire), &amp; full office/media apps</li>
+            <li>Expanded desktop customization &amp; compositor polish</li>
+            <li>Secure Boot support</li>
+            <li>Wide laptop &amp; desktop hardware verification</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq">
+      <div class="section-head">
+        <h2>Frequently Asked Questions</h2>
+      </div>
+
+      <div class="faq-list">
+        <details>
+          <summary>Is Octopus Linux based on Ubuntu, Debian, or Fedora?</summary>
+          <p>No. Octopus Linux compiles its toolchain, Linux kernel, glibc, gunit init system, desktop shell, and installer independently from source. It includes optional <code>dnf</code>/<code>rpm</code> command wrappers and a <code>deb2fgcv</code> converter only to make package management familiar.</p>
+        </details>
+
+        <details>
+          <summary>Can I install Octopus Linux alongside Windows?</summary>
+          <p>Dual-boot partition resizing is planned for Beta. In 0.5-alpha, OctoInstall formats the selected drive completely, so use a separate SSD/HDD or back up your files before installing.</p>
+        </details>
+
+        <details>
+          <summary>Why does the download button say "No Release Yet" or point to GitHub Actions?</summary>
+          <p>This site automatically fetches the newest ISO from GitHub Releases. If a new build hasn't been published yet, it shows a direct link to the repository's build status and releases page.</p>
+        </details>
+
+        <details>
+          <summary>What should I disable in BIOS before booting from USB?</summary>
+          <p>If your PC refuses to boot the USB stick, open your BIOS/UEFI setup and disable <strong>Secure Boot</strong> (Secure Boot signing is planned for a future release).</p>
+        </details>
+      </div>
+    </section>
+
+    <footer>
+      <div>© <span id="year"></span> Octopus Linux Project • Independent x86_64 Desktop OS</div>
+      <div>
+        <a id="footer-repo" href="https://github.com/strukra-max" target="_blank" rel="noopener">Source Code</a>
+        &nbsp;•&nbsp;
+        <a id="footer-releases" href="https://github.com/strukra-max" target="_blank" rel="noopener">Releases</a>
+      </div>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      document.getElementById("year").textContent = new Date().getFullYear();
+
+      function detectRepo() {
+        const host = window.location.hostname;
+        const parts = window.location.pathname.split("/").filter(Boolean);
+        let owner = "strukra-max";
+        let repo = "Octopus-Linux";
+
+        if (host.endsWith(".github.io")) {
+          owner = host.split(".")[0] || owner;
+          if (parts.length > 0) {
+            repo = parts[0];
+          }
+        }
+        return { owner, repo };
+      }
+
+      function formatBytes(bytes) {
+        if (!bytes || isNaN(bytes)) return "—";
+        const units = ["B", "KB", "MB", "GB"];
+        let i = 0;
+        let val = bytes;
+        while (val >= 1024 && i < units.length - 1) {
+          val /= 1024;
+          i++;
+        }
+        return val.toFixed(i >= 2 ? 1 : 0) + " " + units[i];
+      }
+
+      const { owner, repo } = detectRepo();
+      const repoUrl = `https://github.com/${owner}/${repo}`;
+      const releasesUrl = `${repoUrl}/releases`;
+      const actionsUrl = `${repoUrl}/actions`;
+
+      document.getElementById("nav-repo-link").href = repoUrl;
+      document.getElementById("footer-repo").href = repoUrl;
+      document.getElementById("footer-releases").href = releasesUrl;
+
+      const statusEl = document.getElementById("release-status");
+      const versionEl = document.getElementById("meta-version");
+      const sizeEl = document.getElementById("meta-size");
+      const dateEl = document.getElementById("meta-date");
+      const isoBtn = document.getElementById("iso-download-btn");
+      const shaBtn = document.getElementById("sha-download-btn");
+      const noteEl = document.getElementById("dl-note");
+
+      function showNoRelease(reasonText) {
+        statusEl.textContent = "No Release Yet";
+        versionEl.textContent = "Pending Build";
+        sizeEl.textContent = "—";
+        dateEl.textContent = "—";
+        isoBtn.textContent = "View Build Status on GitHub";
+        isoBtn.href = actionsUrl;
+        isoBtn.target = "_blank";
+        isoBtn.rel = "noopener";
+        isoBtn.classList.remove("disabled");
+        noteEl.innerHTML = "";
+        const span = document.createElement("span");
+        span.textContent = reasonText + " ";
+        const link = document.createElement("a");
+        link.href = releasesUrl;
+        link.target = "_blank";
+        link.rel = "noopener";
+        link.textContent = "Open Releases";
+        noteEl.appendChild(span);
+        noteEl.appendChild(link);
+      }
+
+      fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases?per_page=1`)
+        .then(async (res) => {
+          if (!res.ok) {
+            throw new Error("HTTP " + res.status);
+          }
+          return res.json();
+        })
+        .then((releases) => {
+          if (!Array.isArray(releases) || releases.length === 0) {
+            showNoRelease("No ISO release is published yet.");
+            return;
+          }
+
+          const rel = releases[0];
+          const assets = Array.isArray(rel.assets) ? rel.assets : [];
+          const isoAsset = assets.find((a) => a.name && a.name.toLowerCase().endsWith(".iso"));
+          const shaAsset = assets.find((a) => a.name && a.name.toUpperCase().includes("SHA256"));
+
+          statusEl.textContent = rel.prerelease ? "Early Release" : "Available";
+          versionEl.textContent = rel.tag_name || rel.name || "Latest";
+          dateEl.textContent = rel.published_at ? new Date(rel.published_at).toLocaleDateString("en-US", {
+            year: "numeric",
+            month: "short",
+            day: "numeric"
+          }) : "—";
+
+          if (isoAsset) {
+            sizeEl.textContent = formatBytes(isoAsset.size);
+            isoBtn.textContent = `Download ${isoAsset.name}`;
+            isoBtn.href = isoAsset.browser_download_url;
+            isoBtn.classList.remove("disabled");
+          } else {
+            sizeEl.textContent = "—";
+            isoBtn.textContent = "Open Release Page";
+            isoBtn.href = rel.html_url || releasesUrl;
+            isoBtn.classList.remove("disabled");
+          }
+
+          if (shaAsset) {
+            shaBtn.href = shaAsset.browser_download_url;
+            shaBtn.style.display = "inline-flex";
+          }
+
+          noteEl.innerHTML = "";
+          const prefix = document.createTextNode(`Official build from ${owner}/${repo} • `);
+          const relLink = document.createElement("a");
+          relLink.href = rel.html_url || releasesUrl;
+          relLink.target = "_blank";
+          relLink.rel = "noopener";
+          relLink.textContent = "Release Notes";
+          noteEl.appendChild(prefix);
+          noteEl.appendChild(relLink);
+        })
+        .catch(() => {
+          showNoRelease("Could not load release info automatically.");
+        });
+
+      const canvas = document.getElementById("ocean-canvas");
+      const ctx = canvas.getContext("2d");
+      const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      if (ctx && !reducedMotion) {
+        let w = 0, h = 0;
+        const bubbles = [];
+        const COUNT = 28;
+
+        function resize() {
+          w = canvas.width = window.innerWidth;
+          h = canvas.height = window.innerHeight;
+        }
+
+        function spawn(randomY) {
+          return {
+            x: Math.random() * w,
+            y: randomY ? Math.random() * h : h + 20,
+            r: 1.5 + Math.random() * 3.5,
+            vy: 0.25 + Math.random() * 0.55,
+            alpha: 0.08 + Math.random() * 0.22
+          };
+        }
+
+        resize();
+        window.addEventListener("resize", resize);
+
+        for (let i = 0; i < COUNT; i++) {
+          bubbles.push(spawn(true));
+        }
+
+        function tick() {
+          ctx.clearRect(0, 0, w, h);
+          for (const b of bubbles) {
+            b.y -= b.vy;
+            if (b.y < -15) {
+              Object.assign(b, spawn(false));
+            }
+            ctx.beginPath();
+            ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+            ctx.fillStyle = `rgba(39, 211, 255, ${b.alpha})`;
+            ctx.fill();
+          }
+          requestAnimationFrame(tick);
+        }
+
+        tick();
+      }
+    })();
+  </script>
 </body>
 </html>
