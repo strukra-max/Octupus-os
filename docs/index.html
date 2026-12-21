@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Octopus Linux — Independent Desktop Operating System</title>
-  <meta name="description" content="Octopus Linux is an independent x86_64 desktop operating system built from source with glibc, gunit init, OctoDesk, OctoInstall, and the mfc package manager." />
+  <title>Octopus OS — Desktop Operating System</title>
+  <meta name="description" content="Octopus OS is a fast, clean x86_64 desktop operating system built on Void Linux (glibc) with the gunit init system, OctoDesk, OctoInstall, and the mfc package manager." />
   <style>
     :root {
       --bg: #050a14;
-      --bg-card: rgba(11, 20, 38, 0.8);
+      --bg-card: rgba(11, 20, 38, 0.82);
       --border: rgba(39, 211, 255, 0.18);
       --border-strong: rgba(39, 211, 255, 0.45);
       --text: #e6f1ff;
@@ -405,35 +405,6 @@
       font-weight: bold;
     }
 
-    .tag {
-      display: inline-block;
-      font-size: 0.76rem;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.7px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      margin-bottom: 12px;
-    }
-
-    .tag-now {
-      background: rgba(39, 211, 255, 0.14);
-      color: var(--cyan);
-      border: 1px solid rgba(39, 211, 255, 0.35);
-    }
-
-    .tag-next {
-      background: rgba(122, 92, 255, 0.16);
-      color: #c4b5fd;
-      border: 1px solid rgba(122, 92, 255, 0.35);
-    }
-
-    .tag-future {
-      background: rgba(16, 185, 129, 0.14);
-      color: #6ee7b7;
-      border: 1px solid rgba(16, 185, 129, 0.35);
-    }
-
     .faq-list {
       display: flex;
       flex-direction: column;
@@ -515,13 +486,12 @@
     <div class="container nav">
       <a href="#" class="brand">
         <span class="brand-icon">🐙</span>
-        <span>Octopus Linux</span>
+        <span>Octopus OS</span>
       </a>
       <nav class="nav-links">
         <a href="#features">Features</a>
         <a href="#install">Install on PC</a>
         <a href="#requirements">Requirements</a>
-        <a href="#roadmap">Roadmap</a>
         <a href="#faq">FAQ</a>
         <a id="nav-repo-link" href="https://github.com/strukra-max" target="_blank" rel="noopener">GitHub</a>
       </nav>
@@ -531,20 +501,20 @@
   <main class="container">
     <section class="hero">
       <div>
-        <div class="pill">64-bit Desktop OS • UEFI &amp; BIOS • glibc • Linux 6.12</div>
-        <h1>An independent desktop OS <span class="gradient-text">built for your PC.</span></h1>
+        <div class="pill">64-bit Desktop OS • UEFI &amp; BIOS • Void Linux glibc • gunit</div>
+        <h1>A fast, clean desktop OS <span class="gradient-text">built for your PC.</span></h1>
         <p class="hero-desc">
-          Octopus Linux is an original x86_64 Linux distribution compiled from source—not a Debian, Ubuntu, or Fedora respin. It ships with the <strong>gunit</strong> init system, the <strong>OctoDesk</strong> desktop shell, a graphical PC installer, and the <strong>mfc</strong> package manager.
+          Octopus OS is a lightweight x86_64 desktop operating system built on a clean <strong>Void Linux (glibc)</strong> foundation without systemd. It features the custom <strong>gunit</strong> init system, the <strong>OctoDesk</strong> shell, a graphical PC installer, and the <strong>mfc</strong> package manager.
         </p>
         <div class="hero-actions">
-          <a href="#download-box" class="btn btn-primary">Download Octopus Linux</a>
+          <a href="#download-box" class="btn btn-primary">Download Octopus OS</a>
           <a href="#install" class="btn btn-secondary">Installation Guide</a>
         </div>
       </div>
 
       <div class="card download-card" id="download-box">
         <div class="dl-header">
-          <div class="dl-title">Octopus Linux ISO</div>
+          <div class="dl-title">Octopus OS Live &amp; Install ISO</div>
           <span class="status-dot" id="release-status">Checking release...</span>
         </div>
 
@@ -568,12 +538,12 @@
         </div>
 
         <div class="dl-buttons">
-          <a id="iso-download-btn" href="#" class="btn btn-primary disabled">Loading latest build...</a>
+          <a id="iso-download-btn" href="#" class="btn btn-primary disabled">Loading latest release...</a>
           <a id="sha-download-btn" href="#" class="btn btn-secondary" style="display:none;">Download SHA256SUMS</a>
         </div>
 
         <div class="notice-box">
-          <strong>Early Release Notice (0.5-alpha):</strong> Always back up important files before installing. OctoInstall currently performs a clean installation on the selected drive (dual-boot resizing is planned for Beta).
+          <strong>Disk Notice:</strong> OctoInstall performs a clean installation on the drive you select and formats that drive. Back up any important files before installing.
         </div>
 
         <p class="dl-note" id="dl-note">
@@ -584,15 +554,15 @@
 
     <section id="features">
       <div class="section-head">
-        <h2>Built Independently from Scratch</h2>
-        <p>Designed to give desktop and laptop users a clean, fast system where every core component is under our control.</p>
+        <h2>Everything You Need on Desktop &amp; Laptop</h2>
+        <p>Built on a rock-solid glibc base with custom desktop software and broad hardware support out of the box.</p>
       </div>
 
       <div class="grid-3">
         <div class="card">
           <div class="feature-icon">🖥️</div>
-          <h3>OctoDesk Desktop</h3>
-          <p>Custom X11 desktop with a top status bar, configurable dock with hover zoom and auto-hide, Magic Lamp minimize animation, OctoFiles manager, and OctoSettings.</p>
+          <h3>OctoDesk Shell</h3>
+          <p>Custom X11 desktop with a top bar, configurable dock with hover zoom and auto-hide, Magic Lamp minimize animation, OctoFiles manager, and OctoSettings.</p>
         </div>
 
         <div class="card">
@@ -604,33 +574,33 @@
         <div class="card">
           <div class="feature-icon">⚙️</div>
           <h3>gunit Init System</h3>
-          <p>Fast, transparent PID 1 written in C instead of systemd. Initializes hardware via eudev, mounts filesystems cleanly, launches your desktop session, and manages power/reboot.</p>
+          <p>Fast, lightweight PID 1 written in C instead of systemd. Initializes hardware via eudev, starts networking and audio, launches your desktop, and handles clean shutdown.</p>
         </div>
 
         <div class="card">
           <div class="feature-icon">📦</div>
           <h3>mfc Package Manager</h3>
-          <p>Native <code>.fgcv</code> package format with SHA-256 verification, a built-in <code>deb2fgcv</code> converter for Debian packages, plus familiar <code>dnf</code> / <code>rpm</code> command wrappers.</p>
+          <p>Native <code>.fgcv</code> package format with SHA-256 verification, a built-in <code>deb2fgcv</code> converter for Debian archives, plus familiar <code>dnf</code> and <code>rpm</code> command wrappers.</p>
         </div>
 
         <div class="card">
-          <div class="feature-icon">🧬</div>
-          <h3>glibc + Linux 6.12 Kernel</h3>
-          <p>Built with the standard GNU C Library for wide application compatibility and Linux kernel 6.12 supporting NVMe, SATA/AHCI, USB keyboards/mice, Intel/AMD/NVIDIA graphics, and audio.</p>
+          <div class="feature-icon">🌐</div>
+          <h3>Ready for Everyday Use</h3>
+          <p>Includes Void Linux glibc compatibility, Firefox web browser, NetworkManager for Wi-Fi and Ethernet, PipeWire audio, and full <code>linux-firmware</code> hardware drivers.</p>
         </div>
 
         <div class="card">
-          <div class="feature-icon">🔓</div>
-          <h3>Open &amp; Verifiable</h3>
-          <p>Every ISO is compiled transparently from source code in the cloud with published SHA-256 checksums so you can verify your download before writing it to USB.</p>
+          <div class="feature-icon">🔒</div>
+          <h3>Verified Downloads</h3>
+          <p>Every ISO image is built cleanly in automated cloud pipelines and published with a matching <code>SHA256SUMS</code> file so you can verify your download before flashing.</p>
         </div>
       </div>
     </section>
 
     <section id="install">
       <div class="section-head">
-        <h2>How to Install Octopus Linux on Your PC</h2>
-        <p>You can try Octopus Linux live from a USB flash drive before installing it permanently to your SSD or hard drive.</p>
+        <h2>How to Install Octopus OS on Your PC</h2>
+        <p>Boot directly from a USB flash drive to try the Live desktop, then install permanently to your SSD or hard drive.</p>
       </div>
 
       <div class="grid-3">
@@ -642,7 +612,7 @@
             <li><strong>Windows:</strong> Use <strong>Rufus</strong> (DD Image mode) or <strong>BalenaEtcher</strong>.</li>
             <li><strong>Linux / macOS:</strong> Use BalenaEtcher or <code>dd</code>:</li>
           </ul>
-          <pre>sudo dd if=Octopus-Linux-*.iso of=/dev/sdX bs=4M status=progress oflag=sync</pre>
+          <pre>sudo dd if=Octopus-OS-*.iso of=/dev/sdX bs=4M status=progress oflag=sync</pre>
         </div>
 
         <div class="card">
@@ -664,7 +634,7 @@
           <p>Once OctoDesk loads, click the <strong>Install</strong> icon on the dock.</p>
           <ul>
             <li>Choose your language (English / Ukrainian).</li>
-            <li>Select the target SSD/HDD and confirm the drive name.</li>
+            <li>Select the target SSD/HDD and type its name to confirm.</li>
             <li>Enter your PC hostname, username, and password.</li>
             <li>Click <strong>Install</strong>, wait for completion, remove the USB drive, and reboot.</li>
           </ul>
@@ -675,7 +645,7 @@
     <section id="requirements">
       <div class="section-head">
         <h2>System Requirements</h2>
-        <p>Lightweight enough for older laptops and fast on modern desktops.</p>
+        <p>Fast and responsive on modern hardware while staying light enough for older laptops and desktops.</p>
       </div>
 
       <div class="grid-2">
@@ -703,50 +673,6 @@
       </div>
     </section>
 
-    <section id="roadmap">
-      <div class="section-head">
-        <h2>Release Roadmap</h2>
-        <p>Octopus Linux is actively evolving toward a complete everyday desktop release.</p>
-      </div>
-
-      <div class="grid-3">
-        <div class="card">
-          <span class="tag tag-now">Current • 0.5-alpha "Kraken"</span>
-          <h3>Core OS &amp; Installer</h3>
-          <ul>
-            <li>Independent x86_64 glibc + Linux 6.12 base</li>
-            <li>gunit PID 1 init system</li>
-            <li>OctoDesk, OctoSettings, OctoFiles</li>
-            <li>OctoInstall GUI (UEFI GPT &amp; BIOS MBR)</li>
-            <li>mfc package manager &amp; deb2fgcv</li>
-          </ul>
-        </div>
-
-        <div class="card">
-          <span class="tag tag-next">Next • Beta</span>
-          <h3>Broad Hardware &amp; Dual-Boot</h3>
-          <ul>
-            <li>Full <code>linux-firmware</code> pack for Wi-Fi, Bluetooth &amp; GPUs</li>
-            <li>Safe dual-boot partitioning alongside Windows</li>
-            <li>Kernel choice during installation</li>
-            <li>Signed online mfc software repositories</li>
-            <li>Standard non-root Live user session</li>
-          </ul>
-        </div>
-
-        <div class="card">
-          <span class="tag tag-future">1.0 Stable</span>
-          <h3>Everyday Desktop Release</h3>
-          <ul>
-            <li>Modern graphical browser, audio (PipeWire), &amp; full office/media apps</li>
-            <li>Expanded desktop customization &amp; compositor polish</li>
-            <li>Secure Boot support</li>
-            <li>Wide laptop &amp; desktop hardware verification</li>
-          </ul>
-        </div>
-      </div>
-    </section>
-
     <section id="faq">
       <div class="section-head">
         <h2>Frequently Asked Questions</h2>
@@ -754,29 +680,29 @@
 
       <div class="faq-list">
         <details>
-          <summary>Is Octopus Linux based on Ubuntu, Debian, or Fedora?</summary>
-          <p>No. Octopus Linux compiles its toolchain, Linux kernel, glibc, gunit init system, desktop shell, and installer independently from source. It includes optional <code>dnf</code>/<code>rpm</code> command wrappers and a <code>deb2fgcv</code> converter only to make package management familiar.</p>
+          <summary>What is Octopus OS based on?</summary>
+          <p>Octopus OS uses a clean <strong>Void Linux (x86_64, glibc)</strong> base without systemd, combined with our custom <strong>gunit</strong> init system, <strong>OctoDesk</strong> desktop shell, <strong>OctoInstall</strong> graphical installer, and <strong>mfc</strong> package manager.</p>
         </details>
 
         <details>
-          <summary>Can I install Octopus Linux alongside Windows?</summary>
-          <p>Dual-boot partition resizing is planned for Beta. In 0.5-alpha, OctoInstall formats the selected drive completely, so use a separate SSD/HDD or back up your files before installing.</p>
+          <summary>Can I install Octopus OS alongside Windows?</summary>
+          <p>Currently OctoInstall performs a clean installation on the selected drive and erases existing partitions on that drive. Back up important data or install onto a separate SSD/HDD.</p>
         </details>
 
         <details>
-          <summary>Why does the download button say "No Release Yet" or point to GitHub Actions?</summary>
-          <p>This site automatically fetches the newest ISO from GitHub Releases. If a new build hasn't been published yet, it shows a direct link to the repository's build status and releases page.</p>
+          <summary>How do I install software in Octopus OS?</summary>
+          <p>You can use the native <strong>mfc</strong> package manager with <code>.fgcv</code> packages, convert Debian archives using <code>deb2fgcv</code>, or use the built-in <code>dnf</code> and <code>rpm</code> wrapper commands.</p>
         </details>
 
         <details>
-          <summary>What should I disable in BIOS before booting from USB?</summary>
-          <p>If your PC refuses to boot the USB stick, open your BIOS/UEFI setup and disable <strong>Secure Boot</strong> (Secure Boot signing is planned for a future release).</p>
+          <summary>What should I do if my PC will not boot from the USB drive?</summary>
+          <p>Enter your computer's BIOS/UEFI settings and make sure <strong>Secure Boot</strong> is disabled, then choose your USB stick from the Boot Menu.</p>
         </details>
       </div>
     </section>
 
     <footer>
-      <div>© <span id="year"></span> Octopus Linux Project • Independent x86_64 Desktop OS</div>
+      <div>© <span id="year"></span> Octopus OS Project • x86_64 Desktop Operating System</div>
       <div>
         <a id="footer-repo" href="https://github.com/strukra-max" target="_blank" rel="noopener">Source Code</a>
         &nbsp;•&nbsp;
@@ -793,7 +719,7 @@
         const host = window.location.hostname;
         const parts = window.location.pathname.split("/").filter(Boolean);
         let owner = "strukra-max";
-        let repo = "Octopus-Linux";
+        let repo = "Octopus-OS";
 
         if (host.endsWith(".github.io")) {
           owner = host.split(".")[0] || owner;
@@ -834,8 +760,8 @@
       const noteEl = document.getElementById("dl-note");
 
       function showNoRelease(reasonText) {
-        statusEl.textContent = "No Release Yet";
-        versionEl.textContent = "Pending Build";
+        statusEl.textContent = "Pending Build";
+        versionEl.textContent = "1.0";
         sizeEl.textContent = "—";
         dateEl.textContent = "—";
         isoBtn.textContent = "View Build Status on GitHub";
@@ -873,8 +799,8 @@
           const isoAsset = assets.find((a) => a.name && a.name.toLowerCase().endsWith(".iso"));
           const shaAsset = assets.find((a) => a.name && a.name.toUpperCase().includes("SHA256"));
 
-          statusEl.textContent = rel.prerelease ? "Early Release" : "Available";
-          versionEl.textContent = rel.tag_name || rel.name || "Latest";
+          statusEl.textContent = "Available";
+          versionEl.textContent = rel.tag_name || rel.name || "1.0";
           dateEl.textContent = rel.published_at ? new Date(rel.published_at).toLocaleDateString("en-US", {
             year: "numeric",
             month: "short",
@@ -899,7 +825,7 @@
           }
 
           noteEl.innerHTML = "";
-          const prefix = document.createTextNode(`Official build from ${owner}/${repo} • `);
+          const prefix = document.createTextNode(`Official release from ${owner}/${repo} • `);
           const relLink = document.createElement("a");
           relLink.href = rel.html_url || releasesUrl;
           relLink.target = "_blank";
