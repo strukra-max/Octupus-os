@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Octopus Linux — незалежний дистрибутив</title>
+<meta name="description" content="Octopus Linux: незалежний дистрибутив на ядрі Linux, glibc і власній init-системі Gunit.">
+<style>
+:root{
+  --bg:#050b18; --bg2:#0a1630; --card:rgba(255,255,255,.05);
+  --line:rgba(120,200,255,.18); --text:#e8f1ff; --muted:#8fa6c7;
+  --a:#27d3ff; --b:#7a5cff; --warn:#ffb84d; --ok:#3ddc97;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  background:radial-gradient(1200px 700px at 70% -10%,#12307a55,transparent),
+             radial-gradient(900px 600px at 0% 30%,#3b1d7a40,transparent),
+             var(--bg);
+  color:var(--text);line-height:1.6;min-height:100vh;
+}
+a{color:var(--a);text-decoration:none}
+.wrap{max-width:1080px;margin:0 auto;padding:0 22px}
+
+/* nav */
+nav{position:sticky;top:0;z-index:10;backdrop-filter:blur(14px);
+  background:rgba(5,11,24,.7);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;justify-content:space-between;height:64px}
+.logo{font-weight:800;font-size:1.2rem;letter-spacing:.3px;color:var(--text)}
+.logo span{color:var(--a)}
+nav ul{display:flex;gap:26px;list-style:none}
+nav ul a{color:var(--muted);font-size:.95rem;transition:.2s}
+nav ul a:hover{color:var(--text)}
+@media(max-width:700px){nav ul{display:none}}
+
+/* hero */
+.hero{padding:90px 0 60px;text-align:center;position:relative}
+.octo{font-size:92px;display:inline-block;animation:float 5s ease-in-out infinite;
+  filter:drop-shadow(0 10px 40px #27d3ff88)}
+@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-14px)}}
+.badge{display:inline-block;margin:18px 0 10px;padding:5px 14px;border-radius:99px;
+  border:1px solid var(--warn);color:var(--warn);font-size:.82rem;font-weight:600;
+  background:rgba(255,184,77,.08)}
+h1{font-size:clamp(2.4rem,6vw,4.2rem);line-height:1.1;font-weight:800;
+  background:linear-gradient(90deg,#fff,var(--a),var(--b));
+  -webkit-background-clip:text;background-clip:text;color:transparent}
+.hero p.lead{max-width:640px;margin:20px auto 0;color:var(--muted);font-size:1.15rem}
+.cta{margin-top:34px;display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:10px;padding:14px 28px;border-radius:14px;
+  font-weight:700;font-size:1rem;border:1px solid var(--line);color:var(--text);
+  background:var(--card);transition:.25s;cursor:pointer}
+.btn:hover{transform:translateY(-2px);border-color:var(--a)}
+.btn.primary{background:linear-gradient(135deg,var(--a),var(--b));border:0;color:#04101f;
+  box-shadow:0 10px 40px #27d3ff44}
+.btn.primary:hover{box-shadow:0 14px 50px #7a5cff66}
+.btn.disabled{opacity:.5;pointer-events:none}
+
+/* sections */
+section{padding:70px 0}
+h2{font-size:2rem;margin-bottom:10px}
+.sub{color:var(--muted);margin-bottom:34px}
+.grid{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:24px;
+  transition:.25s}
+.card:hover{transform:translateY(-4px);border-color:var(--a)}
+.card .ic{font-size:30px;margin-bottom:10px}
+.card h3{font-size:1.1rem;margin-bottom:6px}
+.card p{color:var(--muted);font-size:.95rem}
+
+/* download */
+.dl{background:linear-gradient(160deg,rgba(39,211,255,.10),rgba(122,92,255,.10));
+  border:1px solid var(--line);border-radius:24px;padding:34px}
+.dl-row{display:flex;flex-wrap:wrap;gap:30px;align-items:center;justify-content:space-between}
+.meta{display:grid;grid-template-columns:auto 1fr;gap:6px 18px;font-size:.95rem}
+.meta dt{color:var(--muted)}
+.meta dd{word-break:break-all}
+code,pre{font-family:ui-monospace,Consolas,monospace}
+pre{background:#030812;border:1px solid var(--line);border-radius:12px;padding:14px 16px;
+  overflow:auto;font-size:.88rem;margin:10px 0}
+.warn{border:1px solid var(--warn);background:rgba(255,184,77,.07);border-radius:14px;
+  padding:16px 18px;margin-top:22px;color:#ffe2b3;font-size:.95rem}
+
+/* steps */
+.steps{counter-reset:s;display:grid;gap:16px}
+.step{position:relative;padding:20px 20px 20px 70px;background:var(--card);
+  border:1px solid var(--line);border-radius:16px}
+.step:before{counter-increment:s;content:counter(s);position:absolute;left:20px;top:18px;
+  width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-weight:800;
+  background:linear-gradient(135deg,var(--a),var(--b));color:#04101f}
+
+/* roadmap */
+.road{display:grid;gap:12px}
+.rm{display:flex;gap:14px;align-items:center;padding:14px 18px;background:var(--card);
+  border:1px solid var(--line);border-radius:14px}
+.tag{font-size:.75rem;font-weight:700;padding:3px 10px;border-radius:99px;white-space:nowrap}
+.t-ok{background:rgba(61,220,151,.15);color:var(--ok)}
+.t-wip{background:rgba(39,211,255,.15);color:var(--a)}
+.t-plan{background:rgba(143,166,199,.15);color:var(--muted)}
+
+details{background:var(--card);border:1px solid var(--line);border-radius:14px;
+  padding:16px 20px;margin-bottom:12px}
+summary{cursor:pointer;font-weight:600}
+details p{color:var(--muted);margin-top:10px}
+
+footer{border-top:1px solid var(--line);padding:34px 0;color:var(--muted);
+  font-size:.9rem;text-align:center}
+canvas#bubbles{position:fixed;inset:0;z-index:-1;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="bubbles"></canvas>
+
+<nav>
+  <div class="wrap">
+    <a class="logo" href="#">🐙 Octopus<span>Linux</span></a>
+    <ul>
+      <li><a href="#download">Завантаження</a></li>
+      <li><a href="#features">Можливості</a></li>
+      <li><a href="#install">Встановлення</a></li>
+      <li><a href="#roadmap">Дорожня карта</a></li>
+      <li><a href="#faq">FAQ</a></li>
+      <li><a id="gh-link" href="#">GitHub</a></li>
+    </ul>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="octo">🐙</div><br>
+    <span class="badge">ALPHA · для тестування</span>
+    <h1>Octopus Linux</h1>
+    <p class="lead">Незалежний дистрибутив на ядрі Linux із бібліотекою glibc
+      та власною init-системою <b>Gunit</b>. Збирається з вихідних кодів.</p>
+    <div class="cta">
+      <a class="btn primary" id="hero-dl" href="#download">⬇ Завантажити ISO</a>
+      <a class="btn" href="#install">Як встановити</a>
+    </div>
+  </div>
+</header>
+
+<section id="download">
+  <div class="wrap">
+    <h2>Завантаження</h2>
+    <p class="sub">Остання збірка автоматично береться з GitHub Releases.</p>
+    <div class="dl">
+      <div class="dl-row">
+        <dl class="meta">
+          <dt>Версія</dt><dd id="v-name">завантаження…</dd>
+          <dt>Дата</dt><dd id="v-date">—</dd>
+          <dt>Розмір</dt><dd id="v-size">—</dd>
+          <dt>Архітектура</dt><dd>x86_64</dd>
+          <dt>SHA-256</dt><dd id="v-sha">див. SHA256SUMS у релізі</dd>
+        </dl>
+        <div>
+          <a class="btn primary" id="dl-btn" href="#">⬇ Завантажити ISO</a>
+        </div>
+      </div>
+      <div class="warn">
+        ⚠ <b>Alpha-версія.</b> Поки що це консольна система без графічної оболонки,
+        без інсталятора на диск і без Secure Boot. Запускайте у віртуальній машині
+        або з USB на запасному комп'ютері. Не встановлюйте на машину з важливими даними.
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="features">
+  <div class="wrap">
+    <h2>Що це</h2>
+    <p class="sub">Тільки те, що є в збірці зараз.</p>
+    <div class="grid">
+      <div class="card"><div class="ic">🧠</div><h3>Ядро Linux 6.12</h3>
+        <p>Збирається з вихідних кодів, а не береться з іншого дистрибутива.</p></div>
+      <div class="card"><div class="ic">⚙️</div><h3>Gunit</h3>
+        <p>Власна init-система (PID 1) замість systemd, написана на C.</p></div>
+      <div class="card"><div class="ic">📚</div><h3>GNU libc</h3>
+        <p>Сумісність із більшістю Linux-програм. Toolchain з GCC збирається разом із системою.</p></div>
+      <div class="card"><div class="ic">🔧</div><h3>Власна збірка</h3>
+        <p>Увесь образ створює GitHub Actions. Конфігурація відкрита, збірку можна повторити.</p></div>
+      <div class="card"><div class="ic">💾</div><h3>Малий розмір</h3>
+        <p>Образ важить десятки мегабайт і працює повністю з пам'яті.</p></div>
+      <div class="card"><div class="ic">🔓</div><h3>Відкритий код</h3>
+        <p>Усе в репозиторії. Можна переглянути, виправити й запропонувати зміни.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap">
+    <h2>Як спробувати</h2>
+    <p class="sub">Найбезпечніше спочатку запустити у віртуальній машині.</p>
+    <div class="steps">
+      <div class="step"><b>Завантаж ISO</b> і, за бажанням, перевір контрольну суму:
+<pre>sha256sum -c SHA256SUMS</pre>
+Windows: <code>certutil -hashfile Octopus-Linux-*.iso SHA256</code></div>
+      <div class="step"><b>Віртуальна машина.</b> VirtualBox або VMware: тип «Linux, Other 64-bit»,
+        2 ГБ RAM, підключи ISO як CD/DVD. Для QEMU:
+<pre>qemu-system-x86_64 -m 2048 -cdrom Octopus-Linux-*.iso</pre></div>
+      <div class="step"><b>USB-флешка</b> (тільки для запасного ПК). Запиши ISO через
+        <a href="https://rufus.ie" target="_blank" rel="noopener">Rufus</a> у режимі DD або через
+        <a href="https://etcher.balena.io" target="_blank" rel="noopener">balenaEtcher</a>.
+        Всі дані на флешці буде стерто.</div>
+      <div class="step"><b>Завантажся</b> з носія й обери пункт «Octopus Linux — Kraken».
+        Перевірити систему можна командами <code>octofetch</code> і <code>gunitctl status</code>.</div>
+    </div>
+  </div>
+</section>
+
+<section id="roadmap">
+  <div class="wrap">
+    <h2>Дорожня карта</h2>
+    <p class="sub">Чесний стан проєкту.</p>
+    <div class="road">
+      <div class="rm"><span class="tag t-wip">В РОБОТІ</span>Базовий образ: ядро, glibc, Gunit, GRUB</div>
+      <div class="rm"><span class="tag t-plan">ПЛАН</span>Графічний сервер, власна оболонка OctoDesk, док-панель</div>
+      <div class="rm"><span class="tag t-plan">ПЛАН</span>Розширене ядро й firmware для реального заліза (Wi-Fi, звук, GPU)</div>
+      <div class="rm"><span class="tag t-plan">ПЛАН</span>Графічний інсталятор OctoInstall (UEFI + BIOS)</div>
+      <div class="rm"><span class="tag t-plan">ПЛАН</span>Менеджер пакетів MFC і формат .fgcv, підписи пакетів</div>
+      <div class="rm"><span class="tag t-plan">ПЛАН</span>Браузер та базові програми</div>
+      <div class="rm"><span class="tag t-plan">ПЛАН</span>Репозиторій пакетів і оновлення</div>
+    </div>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap">
+    <h2>Питання</h2><br>
+    <details><summary>Octopus Linux — це копія Fedora чи Ubuntu?</summary>
+      <p>Ні. Система збирається інструментом Buildroot з вихідних кодів, init-система Gunit написана з нуля. Ubuntu використовується лише на сервері GitHub як машина для компіляції.</p></details>
+    <details><summary>Чи можна встановити на диск?</summary>
+      <p>Ще ні. Інсталятор у розробці. Зараз образ працює як Live-система.</p></details>
+    <details><summary>Чи є KDE Plasma чи Firefox?</summary>
+      <p>Поки що ні. Це у плані, але швидко не буде: сучасні браузери й Plasma збираються годинами й потребують сотні бібліотек.</p></details>
+    <details><summary>Чи працює Secure Boot?</summary>
+      <p>Ні. Вимкни Secure Boot у BIOS/UEFI або використовуй віртуальну машину.</p></details>
+    <details><summary>Де повідомити про помилку?</summary>
+      <p>На вкладці Issues у репозиторії GitHub. Додай модель ПК або гіпервізор і що ти бачиш на екрані.</p></details>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    🐙 Octopus Linux · Alpha · <a id="gh-link2" href="#">Вихідний код</a><br>
+    Linux® — торговельна марка Лінуса Торвальдса. Проєкт не пов'язаний з іншими дистрибутивами.
+  </div>
+</footer>
+
+<script>
+/* Визначаємо репозиторій автоматично з адреси GitHub Pages.
+   Якщо відкриваєш локально — вкажи вручну. */
+let OWNER = "YOUR_USER", REPO = "Octopus-Linux";
+if (location.hostname.endsWith(".github.io")) {
+  OWNER = location.hostname.split(".")[0];
+  REPO  = location.pathname.split("/")[1] || REPO;
+}
+const repoUrl = `https://github.com/${OWNER}/${REPO}`;
+for (const id of ["gh-link","gh-link2"]) document.getElementById(id).href = repoUrl;
+
+const fmt = b => b > 1e9 ? (b/1e9).toFixed(2)+" ГБ" : (b/1e6).toFixed(1)+" МБ";
+
+(async () => {
+  const btn = document.getElementById("dl-btn");
+  const hero = document.getElementById("hero-dl");
+  try {
+    const list = await (await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/releases?per_page=1`)).json();
+    const rel = list[0];
+    if (!rel) throw new Error("no release");
+    const iso = rel.assets.find(a => a.name.endsWith(".iso"));
+    const sums = rel.assets.find(a => a.name === "SHA256SUMS");
+    if (!iso) throw new Error("no iso");
+    document.getElementById("v-name").textContent = rel.name || rel.tag_name;
+    document.getElementById("v-date").textContent =
+      new Date(rel.published_at).toLocaleDateString("uk-UA");
+    document.getElementById("v-size").textContent = fmt(iso.size);
+    btn.href = hero.href = iso.browser_download_url;
+    if (sums) {
+      const t = await (await fetch(sums.browser_download_url)).text();
+      document.getElementById("v-sha").textContent = t.trim().split(/\s+/)[0];
+    }
+  } catch (e) {
+    document.getElementById("v-name").textContent = "Перший реліз ще не опубліковано";
+    btn.textContent = "Збірки ще немає";
+    btn.classList.add("disabled");
+  }
+})();
+
+/* бульбашки на фоні */
+const c = document.getElementById("bubbles"), x = c.getContext("2d");
+let W, H, bubbles = [];
+function resize(){ W = c.width = innerWidth; H = c.height = innerHeight; }
+addEventListener("resize", resize); resize();
+for (let i = 0; i < 40; i++) bubbles.push({
+  x: Math.random()*W, y: Math.random()*H,
+  r: 2 + Math.random()*6, s: .2 + Math.random()*.6
+});
+(function loop(){
+  x.clearRect(0,0,W,H);
+  for (const b of bubbles){
+    b.y -= b.s; if (b.y < -10){ b.y = H+10; b.x = Math.random()*W; }
+    x.beginPath(); x.arc(b.x,b.y,b.r,0,7);
+    x.strokeStyle = "rgba(120,210,255,.25)"; x.stroke();
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
