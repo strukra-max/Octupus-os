@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Octopus OS — Fast, Minimalist Linux</title>
+<style>
+:root{--bg:#050811;--s:rgba(15,23,42,.75);--b:rgba(56,189,248,.25);--t:#f8fafc;--m:#94a3b8;--a:#38bdf8}
+*{box-sizing:border-box;margin:0;padding:0;scroll-behavior:smooth}
+body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--t);line-height:1.6;overflow-x:hidden}
+.orb{position:fixed;border-radius:50%;filter:blur(110px);z-index:-1;opacity:.45;animation:fl 12s infinite alternate ease-in-out}
+.o1{width:420px;height:420px;background:#0284c7;top:-100px;left:-100px}
+.o2{width:380px;height:380px;background:#4f46e5;bottom:10%;right:-80px;animation-delay:-5s}
+@keyframes fl{to{transform:translate(40px,60px) scale(1.12)}}
+header{padding:20px 8%;display:flex;justify-content:space-between;align-items:center;backdrop-filter:blur(14px);background:rgba(5,8,17,.75);border-bottom:1px solid var(--b);position:sticky;top:0;z-index:10}
+.logo{font-size:1.4rem;font-weight:800;background:linear-gradient(90deg,#38bdf8,#818cf8);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+nav a{color:var(--m);text-decoration:none;margin-left:24px;font-size:.95rem}
+nav a:hover{color:var(--a)}
+.c{max-width:1000px;margin:0 auto;padding:0 24px}
+.hero{text-align:center;padding:90px 0 60px;animation:up .8s ease-out}
+@keyframes up{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:none}}
+.badge{display:inline-block;padding:6px 16px;border-radius:99px;background:rgba(56,189,248,.12);border:1px solid rgba(56,189,248,.35);color:var(--a);font-size:.85rem;font-weight:600;margin-bottom:20px}
+h1{font-size:clamp(2.4rem,6vw,4rem);font-weight:900;line-height:1.1;margin-bottom:20px;background:linear-gradient(135deg,#fff 30%,#38bdf8 70%,#818cf8);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.sub{font-size:1.15rem;color:var(--m);max-width:640px;margin:0 auto 40px}
+.btn{display:inline-flex;align-items:center;gap:10px;background:linear-gradient(135deg,#38bdf8,#0284c7);color:#040711;font-weight:800;font-size:1.1rem;padding:16px 38px;border-radius:12px;text-decoration:none;box-shadow:0 0 30px rgba(56,189,248,.45);transition:.25s}
+.btn:hover{transform:translateY(-3px);box-shadow:0 0 45px rgba(56,189,248,.75)}
+.meta{margin-top:14px;font-size:.88rem;color:var(--m)}
+h2{font-size:1.9rem;font-weight:800;text-align:center;margin:60px 0 32px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px}
+.card,.tut{background:var(--s);backdrop-filter:blur(12px);border:1px solid var(--b);border-radius:16px;padding:28px}
+.card:hover{border-color:var(--a);transform:translateY(-4px);transition:.25s}
+.card h3{color:var(--a);margin-bottom:8px}
+.card p,.step p{color:var(--m);font-size:.95rem}
+.step{margin-bottom:28px;padding-left:18px;border-left:3px solid var(--a)}
+.step:last-child{margin-bottom:0}
+.step h4{margin-bottom:6px;font-size:1.1rem}
+.cb{background:#02040a;border:1px solid #1e293b;border-radius:10px;padding:14px;font-family:monospace;font-size:.9rem;color:#38bdf8;margin-top:10px;display:flex;flex-direction:column;gap:10px}
+.cb code{white-space:pre-wrap;word-break:break-word}
+.cp{align-self:flex-end;background:rgba(56,189,248,.15);border:1px solid rgba(56,189,248,.35);color:var(--a);padding:5px 12px;border-radius:6px;cursor:pointer;font-size:.8rem;font-weight:600}
+.cp:hover{background:var(--a);color:#050811}
+footer{text-align:center;padding:32px;margin-top:70px;border-top:1px solid var(--b);color:var(--m);font-size:.88rem}
+</style>
+</head>
+<body>
+<div class="orb o1"></div><div class="orb o2"></div>
+<header><div class="logo">OCTOPUS OS</div><nav><a href="#features">Features</a><a href="#tutorial">Tutorial</a><a href="https://github.com/strukra-max/Octupus-os/releases" target="_blank">Releases</a></nav></header>
+<main class="c">
+<section class="hero">
+<div class="badge">x86_64 ARCHITECTURE • LIVE & INSTALLABLE</div>
+<h1>Next-Gen Minimalist<br>Linux Experience</h1>
+<p class="sub">Engineered for raw speed, clean aesthetics, and effortless deployment with the built-in OctoInstall engine.</p>
+<a class="btn" href="https://github.com/strukra-max/Octupus-os/releases/latest/download/Octopus-OS-x86_64.iso">Download Octopus OS ISO</a>
+<div class="meta">Direct Download • Octopus-OS-x86_64.iso</div>
+</section>
+<section id="features"><h2>Why Octopus OS?</h2>
+<div class="grid">
+<div class="card"><h3>⚡ Blazing Fast</h3><p>Stripped of bloatware. Boots directly into a responsive desktop with minimal RAM footprint.</p></div>
+<div class="card"><h3>🛠️ OctoInstall</h3><p>Deploy the system cleanly to your SSD or hard drive using our streamlined installation wizard.</p></div>
+<div class="card"><h3>💻 Lightweight</h3><p>Runs smoothly on modern hardware and virtual machines (2 GB RAM min, 15 GB storage).</p></div>
+</div>
+</section>
+<section id="tutorial"><h2>Installation Tutorial</h2>
+<div class="tut">
+<div class="step"><h4>1. Download ISO</h4><p>Click the download button above to get <code>Octopus-OS-x86_64.iso</code> from GitHub Releases.</p></div>
+<div class="step"><h4>2. Flash to USB</h4><p>Write the ISO to your USB drive on Linux (replace <code>/dev/sdX</code> with your USB device) or use Rufus / BalenaEtcher on Windows:</p>
+<div class="cb"><code id="c1">sudo dd if=Octopus-OS-x86_64.iso of=/dev/sdX bs=4M status=progress oflag=sync</code><button class="cp" onclick="cp('c1',this)">Copy</button></div></div>
+<div class="step"><h4>3. Test in QEMU (Optional)</h4><p>Boot directly in a virtual machine with KVM acceleration:</p>
+<div class="cb"><code id="c2">qemu-system-x86_64 -enable-kvm -m 4G -smp 2 -cdrom Octopus-OS-x86_64.iso</code><button class="cp" onclick="cp('c2',this)">Copy</button></div></div>
+<div class="step"><h4>4. Install via OctoInstall</h4><p>Boot from USB (F12 / F2 / Del), enter the Live desktop, and launch <strong>OctoInstall</strong>.</p></div>
+</div>
+</section>
+</main>
+<footer>Octopus OS Project • Hosted on GitHub Pages</footer>
+<script>function cp(i,b){navigator.clipboard.writeText(document.getElementById(i).innerText);b.innerText="Copied!";setTimeout(()=>b.innerText="Copy",2000)}</script>
+</body></html>
